@@ -84,6 +84,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "build/package/win/**/*"
 
       # upload artifacts/packages if this is a manual run
@@ -173,6 +174,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "build/package/linux/**/*"
 
       # upload artifacts/packages if this is a manual run
@@ -243,6 +245,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "tools/migrate_gse/bin/package/win/**/*"
 
       # upload artifact/package if this is a manual run
@@ -295,6 +298,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "tools/migrate_gse/bin/package/linux/**/*"
 
       # upload artifact/package if this is a manual run
@@ -377,6 +381,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "build/package/win/**/*"
 
       # upload artifacts/packages if this is a manual run
@@ -454,6 +459,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "tools/migrate_gse/bin/package/win/**/*"
 
       # upload artifact/package if this is a manual run
@@ -527,6 +533,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "build/package/win/**/*"
 
       # upload artifacts/packages if this is a manual run
@@ -616,6 +623,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: "RELEASE_NOTES.md"
           files: "build/package/linux/**/*"
 
       # upload artifacts/packages if this is a manual run
