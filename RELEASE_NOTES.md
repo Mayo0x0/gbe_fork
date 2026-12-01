@@ -4,6 +4,18 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_01-relay`
+
+Robustness fixes from the code review of [Detanup01/gbe_fork#657](https://github.com/Detanup01/gbe_fork/pull/657). Update the emulator for all players and the relay server.
+
+- **Faster disconnect detection:** whether a player is still there now depends on recent traffic instead of "ever received". A player whose game crashed is detected after the normal 20 s timeout (was ~50 s).
+- **Bounded memory:** at most ~5 MB of unacknowledged reliable data per player. Further reliable sends fail like a full Steam send buffer instead of growing without limit. Maximum message size is now 16 MiB (was 64 MiB).
+- **Safer direct connections:** only a hole punch packet with the player's session can set the direct address. Messages are only delivered if their sender id belongs to the player they came from.
+- **Clean resets:** if a KCP stream breaks, both sides restart in sync instead of only one.
+- **No stalls from DNS:** the relay address is resolved in the background. If the relay stops answering, it is resolved again, so a relay with a dynamic IP is found again after an address change.
+- **Relay server:** a player re-registering from a new address only replaces entries of the same game and room.
+- **Overlay crash fixed for release builds:** opening the overlay while another player was in the friends list crashed the game in **release** builds too, not only in debug builds. This makes the context menu fix below important for everyone using the experimental overlay.
+
 ## New features
 
 ### Relay server (`tools/relay`)
@@ -58,11 +70,12 @@ Diagnostics: the environment variable `GBE_RELAY_FORCE_RELAY=1` disables hole pu
 - **Crash on game invite:** a `GAME_INVITE` from an unknown player caused a null pointer dereference.
 - **Infinite recursion:** `ISteamController::TriggerHapticPulse(uint32 index, ...)` called itself.
 - **Crash in the game server:** `SendUserConnectAndAuthenticate` dereferenced a null `pSteamIDUser`.
-- **Overlay assert in debug builds:** the friends list context menu passed an outdated ImGui flag and aborted as soon as a friend was shown.
+- **Overlay crash with a friend in the list:** the friends list context menu passed an outdated ImGui flag. ImGui's check is active in debug and release builds, so opening the overlay aborted the game as soon as a friend was shown.
 
 ## Tested
 - Teardown with 2 PCs: on the same LAN (`[LAN]`) and with one PC on a mobile hotspot (`[Relay]` – hole punching is not possible through the carrier's CGNAT, the relay took over and the game ran without problems).
-- Local tests: relay with hole punching, forced relay, switching relay → LAN without ordering errors, wrong password, separate rooms.
+- Local tests: relay with hole punching, forced relay, switching relay → LAN without ordering errors, wrong password, separate rooms, killing one player mid-session.
+- This release: Teardown with 2 PCs on the same LAN, overlay with a friend in the list (release build). Relay/P2P over the internet was not tested again with the review fixes.
 
 ## Limitations
 - No encryption – the relay and the network can see the game traffic.
