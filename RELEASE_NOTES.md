@@ -4,7 +4,21 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
-## Changes since `release-2026_12_01-relay`
+## Changes since `release-2026_12_01-relay-2`
+
+The relay server is now built to serve many players and groups, e.g. as a community relay.
+
+> **Update the emulator of all players before you update the relay server.** The new relay rejects emulators from older releases ("emulator too old for this relay, please update"). The new emulator still works with an old relay.
+
+- **Scales with the number of players:** groups (game + room) and steam ids are indexed, so relaying a packet and building a peer list don't depend on the total number of clients. Measured locally with 3000 clients in groups of 32 and 60,000 relayed packets/s: about a third of one CPU core, 5 MB of memory, no loss (the previous relay needed 81% of a core and lost 22% of the packets).
+- **No spoofed registrations:** a client has to prove that it receives packets at its address (cookie handshake) before it is registered. Nobody can register with a fake address or abuse the relay to flood someone else.
+- **Ids can't be taken over:** every emulator instance has a secret token. A player's id can only move to another address (e.g. after a NAT change) with that token.
+- **Limits**, all configurable on the relay: clients in total (`--max-clients`, default 10000), per public IP (`--max-clients-per-ip`, 64), per game + room (`--max-group-size`, 64), bandwidth per client (`--client-rate`, 2048 KB/s) and in total (`--total-rate`), registrations per IP (`--register-rate`, 30/s).
+- **Monitoring:** the relay logs a stats line every 60 seconds (clients, groups, traffic, drops).
+- **Overlay:** if the relay rejects you, the user info shows why ("room is full", "this id is already in use", ...).
+- **Use rooms for many players:** every player connects to every other player of the same game and room, so split players into rooms (`relay_room`) instead of one big group.
+
+## Changes in `release-2026_12_01-relay-2`
 
 Robustness fixes from the code review of [Detanup01/gbe_fork#657](https://github.com/Detanup01/gbe_fork/pull/657). Update the emulator for all players and the relay server.
 
@@ -21,7 +35,7 @@ Robustness fixes from the code review of [Detanup01/gbe_fork#657](https://github
 ### Relay server (`tools/relay`)
 - New command line tool `gbe_relay_x64` / `gbe_relay_x32` (Windows and Linux), included in the package under `tools/relay/`.
 - Runs on a publicly reachable machine (e.g. a VPS), needs only **one UDP port** (default `27999`).
-- Arguments: `--port`, `--password` (optional, clients with a wrong password are rejected), `--verbose`.
+- Arguments: `--port`, `--password` (optional, clients with a wrong password are rejected), `--verbose`, and the limits listed above.
 - Players are grouped by **AppID + optional room**; only players of the same group see each other.
 - Tells every client its public address and the addresses (public + local) of the other players, and forwards traffic when no direct connection is possible.
 
@@ -75,11 +89,12 @@ Diagnostics: the environment variable `GBE_RELAY_FORCE_RELAY=1` disables hole pu
 ## Tested
 - Teardown with 2 PCs: on the same LAN (`[LAN]`) and with one PC on a mobile hotspot (`[Relay]` – hole punching is not possible through the carrier's CGNAT, the relay took over and the game ran without problems).
 - Local tests: relay with hole punching, forced relay, switching relay → LAN without ordering errors, wrong password, separate rooms, killing one player mid-session.
-- This release: Teardown with 2 PCs on the same LAN, overlay with a friend in the list (release build). Relay/P2P over the internet was not tested again with the review fixes.
+- `release-2026_12_01-relay-2`: Teardown with 2 PCs on the same LAN, overlay with a friend in the list (release build).
+- This release: relay load test (up to 3000 clients, 60,000 packets/s) and checks of all protections and limits, plus the local game scenarios above. Not tested in a game over the internet yet; the relay server was only run on Windows.
 
 ## Limitations
 - No encryption – the relay and the network can see the game traffic.
-- No rate limiting in the relay server.
+- One relay process uses one CPU core. For more load, run several relays and split the players between them.
 - IPv4 only.
 - Only traffic sent through the Steam networking interfaces goes through the relay. Games that connect to an IP address by themselves (e.g. dedicated servers) still need a reachable address.
 - The relay's UDP port must be open in the server firewall for all players (including changing mobile IPs).
