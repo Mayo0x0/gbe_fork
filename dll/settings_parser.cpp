@@ -1874,6 +1874,8 @@ static void parse_simple_features(class Settings *settings_client, class Setting
         if (settings_client->relay_server.size()) {
             PRINT_DEBUG("relay server '%s', room '%s'", settings_client->relay_server.c_str(), settings_client->relay_room.c_str());
         }
+        const char *hotkey = ini.GetValue("main::connectivity", "auto_send_invite_hotkey", "");
+        settings_client->auto_send_invite_hotkey = settings_server->auto_send_invite_hotkey = common_helpers::string_strip(hotkey ? hotkey : "");
     }
 
     settings_client->disable_sharing_stats_with_gameserver = ini.GetBoolValue("main::connectivity", "disable_sharing_stats_with_gameserver", settings_client->disable_sharing_stats_with_gameserver);
