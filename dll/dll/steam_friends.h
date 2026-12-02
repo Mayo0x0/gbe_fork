@@ -89,6 +89,10 @@ public ISteamFriends
     void check_invite_hotkey();
     void invite_players_now();
 
+    // last answered settings comparison request per friend, limits the disk reads
+    std::map<uint64, std::chrono::steady_clock::time_point> settings_sync_answered{};
+    void answer_settings_sync(Common_Message *msg);
+
     void RunCallbacks();
     void Callback(Common_Message *msg);
 
