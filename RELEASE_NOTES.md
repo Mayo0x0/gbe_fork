@@ -4,6 +4,17 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_01-relay-3`
+
+No changes to the relay protocol, the relay server from `release-2026_12_01-relay-3` keeps working.
+
+- **Lobby: former host can rejoin** (behavior described in [Detanup01/gbe_fork#650](https://github.com/Detanup01/gbe_fork/issues/650)): after the host left and another player hosted a new lobby, the former host bounced back into the dead lobby, was kicked (`kick:1`) or got stale game state from the old session. Fixed in the lobby callbacks and in `ISteamNetworkingMessages` (messages of a session are held back until the game accepts it; ended sessions drop their queued messages).
+- **Overlay: settings editor** ("GBE settings"): every key of the `configs.*.ini` files with description and default, shows where each value comes from (local_save, local, global, default), edits the list files, zip export/import with preview and compares the settings with a friend.
+- **Invites:** hotkey `auto_send_invite_hotkey` (e.g. `ctrl+F8`) sends invites; notification "Invitation sent to ..."; friend context menu "Invite lists" edits `auto_accept_invite.txt` / `auto_send_invite.txt`; `auto_send_invite.txt` now also works when the game invites without a Steam lobby.
+- **Bug fixes from a code review:** crashes and memory bugs in gameserver, HTTP, overlay notifications, inventory, voice chat, UGC, ColdClientLoader and others, plus several logic bugs (stats, favorites, networking session info, timeline).
+
+Tested: Teardown with 3 instances on one PC (LAN and relay mode), host leaves and another player hosts. Not tested on separate PCs or across NAT yet.
+
 ## Changes since `release-2026_12_01-relay-2`
 
 The relay server is now built to serve many players and groups, e.g. as a community relay.
