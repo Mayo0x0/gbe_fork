@@ -354,6 +354,14 @@ bool is_relay_allowed_ip(uint32_t ip_host_order)
     return relay_allowed_ips.count(ip_host_order) > 0;
 }
 
+// set on the overlay's achievement download threads only, the game's own connections stay LAN-only
+static thread_local bool lan_only_bypass = false;
+
+void lan_only_allow_this_thread()
+{
+    lan_only_bypass = true;
+}
+
 
 #ifdef EMU_EXPERIMENTAL_BUILD
 
@@ -469,6 +477,7 @@ static bool is_lan_ipv4(unsigned char *ip)
 
 static bool is_lan_ip(const sockaddr *addr, int namelen)
 {
+    if (lan_only_bypass) return true;
     if (!namelen) return false;
 
     if (addr->sa_family == AF_INET) {

@@ -311,7 +311,8 @@ The tab `Achievements from Steam` downloads the achievements of the running game
 Tick the languages you want (English is always included, the emu's language is preselected) and press `Load from Steam`. The tab lists the achievements and how many of them Steam has translated per language, Steam sends English where a translation is missing and those texts are left out.  
 `Write achievements.json and icons` downloads the icons into `steam_settings/images/` and writes `steam_settings/achievements.json` with `displayName`/`description` per language, `hidden`, `icon`, `icon_gray` and `unlock_percentage`.  
 Entries of an existing `achievements.json` keep their other languages and extra fields (e.g. `progress`), entries Steam does not list stay at the end. The old file is backed up into `GSE Saves/settings_backups/<date>/`.  
-Steam does not publish **stats** this way, `stats.json` is not touched. The game reads the achievements at start, restart it afterwards.
+Steam does not publish **stats** this way, `stats.json` is not touched. The game reads the achievements at start, restart it afterwards.  
+The download works without `disable_lan_only`: only the overlay's download threads may reach Steam, the game's own connections stay LAN-only.
 
 If an `.EXAMPLE.ini` file changes, run `python tools/settings_schema/generate_settings_schema.py` to update the embedded copy in `dll/settings_schema_data.hpp`.
 
