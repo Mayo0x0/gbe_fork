@@ -4,6 +4,15 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_02-combined`
+
+- **Overlay: achievements from Steam** (experimental build): new tab `Achievements from Steam` in the `GBE settings` window. It downloads the achievements of the running game from Steam's public `IPlayerService/GetGameAchievements` web API, no Steam account or web API key needed: API names, names and descriptions (hidden ones too), hidden flag, both icons and the global unlock rate.
+  - Tick the languages you want, English is always included and the emu's language is preselected.
+  - `Write achievements.json and icons` writes `steam_settings/achievements.json` and downloads the icons into `steam_settings/images/`. An existing file is merged (other languages and extra fields like `progress` are kept) and backed up into `GSE Saves/settings_backups/<date>/`.
+  - Steam does not publish stats this way, `stats.json` is not touched. Restart the game afterwards.
+
+Tested: download and writing with a standalone self-check (offline and against Steam). Not tested in a game yet.
+
 ## Changes since `release-2026_12_01-relay-3`
 
 No changes to the relay protocol, the relay server from `release-2026_12_01-relay-3` keeps working.
