@@ -306,6 +306,13 @@ The friend's emu answers with its effective settings, the window lists every dif
 The SteamID, account name, auth ticket and relay password are never sent or compared. Data files are compared by hash only, share them with export/import.  
 The friend needs a GBE version with this feature, the overlay is not required on their side.
 
+### Achievements from Steam
+The tab `Achievements from Steam` downloads the achievements of the running game from Steam's public `IPlayerService/GetGameAchievements` web API, no Steam account or web API key is needed.  
+Tick the languages you want (English is always included, the emu's language is preselected) and press `Load from Steam`. The tab lists the achievements and how many of them Steam has translated per language, Steam sends English where a translation is missing and those texts are left out.  
+`Write achievements.json and icons` downloads the icons into `steam_settings/images/` and writes `steam_settings/achievements.json` with `displayName`/`description` per language, `hidden`, `icon`, `icon_gray` and `unlock_percentage`.  
+Entries of an existing `achievements.json` keep their other languages and extra fields (e.g. `progress`), entries Steam does not list stay at the end. The old file is backed up into `GSE Saves/settings_backups/<date>/`.  
+Steam does not publish **stats** this way, `stats.json` is not touched. The game reads the achievements at start, restart it afterwards.
+
 If an `.EXAMPLE.ini` file changes, run `python tools/settings_schema/generate_settings_schema.py` to update the embedded copy in `dll/settings_schema_data.hpp`.
 
 ---

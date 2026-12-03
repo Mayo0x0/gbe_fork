@@ -16,6 +16,7 @@
 #include "InGameOverlay/ImGui/imgui.h"
 #include "overlay/steam_overlay_stats.h"
 #include "dll/settings_editor.h"
+#include "dll/achievement_generator.h"
 
 static constexpr size_t max_chat_len = 768;
 
@@ -184,6 +185,13 @@ class Steam_Overlay
     uint32 gbe_compare_appid{};
     std::string gbe_compare_error{};
     std::vector<gbe_settings::Diff> gbe_compare_diffs{};
+    // achievements from Steam: the download runs in a worker thread, the render thread polls the job
+    std::shared_ptr<gbe_achgen::Job> gbe_ach_job{};
+    bool gbe_ach_job_writes = false;
+    std::optional<gbe_achgen::Result> gbe_ach_result{};
+    std::set<std::string> gbe_ach_langs{};
+    std::string gbe_ach_backup{};
+    int gbe_ach_current = -2; // achievements in the current achievements.json, -1 missing, -2 not read yet
 
     // warn when using local save
     bool warn_local_save = false;
@@ -453,6 +461,7 @@ class Steam_Overlay
     void render_gbe_lists_tab();
     void render_gbe_transfer_tab();
     void render_gbe_compare_tab();
+    void render_gbe_achievements_tab();
     void gbe_send_compare_request();
     void gbe_compare_response(Common_Message *msg);
 

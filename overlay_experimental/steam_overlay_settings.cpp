@@ -91,6 +91,26 @@ enum GS_Text : int {
     GS_Copied,
     GS_PersonalTip,
     GS_Delete,
+    GS_TabAchievements,
+    GS_AchInfo,
+    GS_AchLanguages,
+    GS_AchLoad,
+    GS_AchCancel,
+    GS_AchLoading,
+    GS_AchNone,
+    GS_AchFound,
+    GS_AchTranslated,
+    GS_AchNoTranslation,
+    GS_AchCurrent,
+    GS_AchCurrentMissing,
+    GS_AchWrite,
+    GS_AchWriting,
+    GS_AchWritten,
+    GS_AchBackup,
+    GS_AchColName,
+    GS_AchColHidden,
+    GS_AchColPercent,
+    GS_AchHiddenYes,
 
     GS_Count
 };
@@ -170,6 +190,26 @@ const GS_Pair gs_texts[GS_Count] = {
     { "%d values copied", "%d Werte übernommen" },
     { "Personal value, never sent to friends", "Persönlicher Wert, wird nie an Freunde geschickt" },
     { "Delete", "Löschen" },
+    { "Achievements from Steam", "Achievements von Steam" },
+    { "Downloads the achievements of App ID %u from Steam (no account or key needed) and writes achievements.json with the icons into the local steam_settings folder. Stats are not published this way, stats.json stays as it is.", "Lädt die Achievements von App-ID %u von Steam (ohne Konto oder Key) und schreibt achievements.json mit den Icons in den lokalen steam_settings-Ordner. Stats veröffentlicht Steam so nicht, stats.json bleibt unverändert." },
+    { "Languages (English is always included):", "Sprachen (Englisch ist immer dabei):" },
+    { "Load from Steam", "Von Steam laden" },
+    { "Cancel", "Abbrechen" },
+    { "Loading %d/%d ...", "Lade %d/%d ..." },
+    { "Steam lists no achievements for this game", "Steam führt für dieses Spiel keine Achievements" },
+    { "%d achievements, %d hidden", "%d Achievements, davon %d versteckt" },
+    { "%s: %d translated", "%s: %d übersetzt" },
+    { "%s: Steam has no translation, English is used", "%s: Steam hat keine Übersetzung, Englisch wird verwendet" },
+    { "achievements.json now: %d achievements", "achievements.json bisher: %d Achievements" },
+    { "achievements.json does not exist yet", "achievements.json existiert noch nicht" },
+    { "Write achievements.json and icons", "achievements.json und Icons schreiben" },
+    { "Writing %d/%d ...", "Schreibe %d/%d ..." },
+    { "Written: %d achievements, %d icons downloaded, %d icons missing", "Geschrieben: %d Achievements, %d Icons geladen, %d Icons fehlen" },
+    { "Previous achievements.json saved in %s", "Bisherige achievements.json gesichert in %s" },
+    { "Name", "Name" },
+    { "Hidden", "Versteckt" },
+    { "Unlocked by", "Freigeschaltet von" },
+    { "yes", "ja" },
 };
 
 constexpr int german_language_index = 10; // valid_languages[] in steam_overlay.cpp
@@ -767,6 +807,150 @@ void Steam_Overlay::render_gbe_compare_tab()
     }
 }
 
+void Steam_Overlay::render_gbe_achievements_tab()
+{
+    const uint32 appid = settings->get_local_game_id().AppID();
+    const std::string settings_dir = Local_Storage::get_game_settings_path();
+
+    if (gbe_ach_current == -2) {
+        gbe_ach_current = -1;
+        std::ifstream f(std::filesystem::u8path(settings_dir + "achievements.json"), std::ios::binary);
+        if (f.is_open()) {
+            auto j = nlohmann::json::parse(f, nullptr, false);
+            gbe_ach_current = (!j.is_discarded() && j.is_array()) ? (int)j.size() : 0;
+        }
+    }
+    if (gbe_ach_langs.empty()) {
+        gbe_ach_langs.insert("english");
+        gbe_ach_langs.insert(settings->get_language());
+    }
+
+    if (gbe_ach_job && gbe_ach_job->finished) {
+        auto job = std::move(gbe_ach_job);
+        if (!job->ok) {
+            gbe_set_status(job->error, true);
+        } else if (gbe_ach_job_writes) {
+            char msg[256]{};
+            snprintf(msg, sizeof(msg), gbe_text(GS_AchWritten), (int)gbe_ach_result->achievements.size(), job->icons_downloaded, job->icons_missing);
+            std::string status = msg;
+            if (gbe_ach_current > 0) status += "\n" + fmt(gbe_text(GS_AchBackup), gbe_ach_backup);
+            gbe_set_status(status, false);
+            gbe_restart_needed = true;
+            gbe_ach_current = -2;
+        } else {
+            gbe_ach_result = std::move(job->result);
+            gbe_status.clear();
+        }
+    }
+    const bool busy = !!gbe_ach_job;
+
+    ImGui::TextWrapped(gbe_text(GS_AchInfo), appid);
+    ImGui::Spacing();
+    ImGui::TextUnformatted(gbe_text(GS_AchLanguages));
+    ImGui::BeginDisabled(busy);
+    const auto &langs = gbe_achgen::steam_languages();
+    constexpr size_t per_row = 6;
+    for (size_t i = 0; i < langs.size(); ++i) {
+        if (i % per_row) ImGui::SameLine(ImGui::GetFontSize() * 8.0f * (float)(i % per_row));
+        bool on = i == 0 || gbe_ach_langs.count(langs[i]) > 0;
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::Checkbox(langs[i].c_str(), &on)) {
+            if (on) gbe_ach_langs.insert(langs[i]);
+            else gbe_ach_langs.erase(langs[i]);
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::Spacing();
+    if (ImGui::Button(gbe_text(GS_AchLoad))) {
+        auto job = std::make_shared<gbe_achgen::Job>();
+        std::vector<std::string> selected(gbe_ach_langs.begin(), gbe_ach_langs.end());
+        std::thread([job, appid, selected]() {
+            job->ok = gbe_achgen::fetch(appid, selected, gbe_achgen::curl_http_get(), *job);
+            job->finished = true;
+        }).detach();
+        gbe_ach_job = job;
+        gbe_ach_job_writes = false;
+        gbe_ach_result.reset();
+    }
+    ImGui::EndDisabled();
+
+    if (gbe_ach_job) {
+        ImGui::SameLine();
+        if (ImGui::Button(gbe_text(GS_AchCancel))) gbe_ach_job->cancel = true;
+        int done = gbe_ach_job->done, total = gbe_ach_job->total;
+        char label[64]{};
+        snprintf(label, sizeof(label), gbe_text(gbe_ach_job_writes ? GS_AchWriting : GS_AchLoading), done, total);
+        ImGui::SameLine();
+        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f, ImVec2(ImGui::GetFontSize() * 15, 0), label);
+    }
+
+    if (gbe_ach_current >= 0) ImGui::Text(gbe_text(GS_AchCurrent), gbe_ach_current);
+    else ImGui::TextColored(color_dim, "%s", gbe_text(GS_AchCurrentMissing));
+
+    if (!gbe_ach_result) return;
+    const auto &result = *gbe_ach_result;
+    ImGui::Separator();
+    if (result.achievements.empty()) {
+        ImGui::TextColored(color_warn, "%s", gbe_text(GS_AchNone));
+        return;
+    }
+
+    int hidden = 0;
+    for (const auto &a : result.achievements) hidden += a.hidden ? 1 : 0;
+    ImGui::TextColored(color_ok, gbe_text(GS_AchFound), (int)result.achievements.size(), hidden);
+    for (const auto &t : result.translated) {
+        if (t.second > 0) ImGui::Text(gbe_text(GS_AchTranslated), t.first.c_str(), t.second);
+        else ImGui::TextColored(color_warn, gbe_text(GS_AchNoTranslation), t.first.c_str());
+    }
+
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(gbe_text(GS_AchWrite))) {
+        auto job = std::make_shared<gbe_achgen::Job>();
+        gbe_ach_backup = local_storage->get_current_save_directory() + "settings_backups" + PATH_SEPARATOR + timestamp() + PATH_SEPARATOR;
+        std::string backup = gbe_ach_backup;
+        gbe_achgen::Result copy = result;
+        std::thread([job, appid, copy, settings_dir, backup]() {
+            job->ok = gbe_achgen::write(appid, copy, settings_dir, backup, gbe_achgen::curl_http_get(), *job);
+            job->finished = true;
+        }).detach();
+        gbe_ach_job = job;
+        gbe_ach_job_writes = true;
+    }
+    ImGui::EndDisabled();
+
+    if (ImGui::BeginTable("##achlist", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn(gbe_text(GS_ColKey));
+        ImGui::TableSetupColumn(gbe_text(GS_AchColName));
+        ImGui::TableSetupColumn(gbe_text(GS_AchColHidden), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(gbe_text(GS_AchColPercent), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clipper;
+        clipper.Begin((int)result.achievements.size());
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto &a = result.achievements[(size_t)i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(a.name.c_str());
+                ImGui::TableNextColumn();
+                auto name = a.display_name.find(settings->get_language());
+                if (name == a.display_name.end()) name = a.display_name.find("english");
+                ImGui::TextUnformatted(name != a.display_name.end() ? name->second.c_str() : "");
+                if (ImGui::IsItemHovered()) {
+                    auto desc = a.description.find(name != a.display_name.end() ? name->first : std::string("english"));
+                    if (desc != a.description.end() && desc->second.size()) ImGui::SetTooltip("%s", desc->second.c_str());
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(a.hidden ? gbe_text(GS_AchHiddenYes) : "");
+                ImGui::TableNextColumn();
+                if (a.percent >= 0) ImGui::Text("%.1f %%", a.percent);
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
 void Steam_Overlay::render_gbe_settings_window()
 {
     if (!show_gbe_settings) return;
@@ -846,6 +1030,10 @@ void Steam_Overlay::render_gbe_settings_window()
             gbe_select_compare_tab = false;
             if (ImGui::BeginTabItem(gbe_text(GS_TabCompare), nullptr, compare_flags)) {
                 render_gbe_compare_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(gbe_text(GS_TabAchievements))) {
+                render_gbe_achievements_tab();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
