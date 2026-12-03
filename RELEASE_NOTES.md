@@ -4,6 +4,12 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_03-combined`
+
+- **Overlay: achievements from Steam without `disable_lan_only`:** the LAN-only network hooks blocked the download ("Could not connect to server"). Only the overlay's download threads may reach Steam now, every other connection of the game stays LAN-only.
+
+Tested: build only, not yet in a game.
+
 ## Changes since `release-2026_12_02-combined`
 
 - **Overlay: achievements from Steam** (experimental build): new tab `Achievements from Steam` in the `GBE settings` window. It downloads the achievements of the running game from Steam's public `IPlayerService/GetGameAchievements` web API, no Steam account or web API key needed: API names, names and descriptions (hidden ones too), hidden flag, both icons and the global unlock rate.
