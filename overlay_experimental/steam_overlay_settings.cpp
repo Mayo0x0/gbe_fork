@@ -865,6 +865,7 @@ void Steam_Overlay::render_gbe_achievements_tab()
         auto job = std::make_shared<gbe_achgen::Job>();
         std::vector<std::string> selected(gbe_ach_langs.begin(), gbe_ach_langs.end());
         std::thread([job, appid, selected]() {
+            lan_only_allow_this_thread();
             job->ok = gbe_achgen::fetch(appid, selected, gbe_achgen::curl_http_get(), *job);
             job->finished = true;
         }).detach();
@@ -910,6 +911,7 @@ void Steam_Overlay::render_gbe_achievements_tab()
         std::string backup = gbe_ach_backup;
         gbe_achgen::Result copy = result;
         std::thread([job, appid, copy, settings_dir, backup]() {
+            lan_only_allow_this_thread();
             job->ok = gbe_achgen::write(appid, copy, settings_dir, backup, gbe_achgen::curl_http_get(), *job);
             job->finished = true;
         }).detach();

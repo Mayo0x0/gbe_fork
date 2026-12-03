@@ -61,6 +61,9 @@ void set_whitelist_ips(uint32_t *from, uint32_t *to, unsigned num_ips);
 void relay_allow_ip(uint32_t ip_host_order);
 bool is_relay_allowed_ip(uint32_t ip_host_order);
 
+// lets the LAN-only hooks pass every connection made by the calling thread (overlay downloads from Steam)
+void lan_only_allow_this_thread();
+
 inline int get_old_interface_ver(const char *interface_name)
 {
     size_t len = strlen(interface_name);
