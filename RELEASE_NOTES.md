@@ -8,7 +8,7 @@ This release adds **NAT hole punching with a relay server fallback** to the emul
 
 - **Overlay: achievements from Steam without `disable_lan_only`:** the LAN-only network hooks blocked the download ("Could not connect to server"). Only the overlay's download threads may reach Steam now, every other connection of the game stays LAN-only.
 
-Tested: build only, not yet in a game.
+Tested: Teardown without `disable_lan_only`, download and writing work.
 
 ## Changes since `release-2026_12_02-combined`
 
@@ -17,7 +17,7 @@ Tested: build only, not yet in a game.
   - `Write achievements.json and icons` writes `steam_settings/achievements.json` and downloads the icons into `steam_settings/images/`. An existing file is merged (other languages and extra fields like `progress` are kept) and backed up into `GSE Saves/settings_backups/<date>/`.
   - Steam does not publish stats this way, `stats.json` is not touched. Restart the game afterwards.
 
-Tested: download and writing with a standalone self-check (offline and against Steam). Not tested in a game yet.
+Tested: download and writing with a standalone self-check (offline and against Steam) and in Teardown.
 
 ## Changes since `release-2026_12_01-relay-3`
 
