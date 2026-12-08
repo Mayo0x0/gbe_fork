@@ -673,6 +673,23 @@ bool Editor::remove_local(const Ini_Key &key, std::string &error)
     return ok;
 }
 
+bool Editor::update_local_section(const std::string &file, const std::string &section,
+    const std::map<std::string, std::string> &set, const std::set<std::string> &remove, std::string &error)
+{
+    if (cfg_folders.local.empty()) { error = "no local settings folder"; return false; }
+    bool ok = edit_local_ini(cfg_folders.local + file, [&](CSimpleIniA &ini) {
+        for (const auto &k : remove) ini.Delete(section.c_str(), k.c_str(), true);
+        for (const auto &kv : set) ini.SetValue(section.c_str(), kv.first.c_str(), kv.second.c_str(), nullptr, true);
+    }, error);
+    if (ok) {
+        auto &sec = local_values[file][section];
+        for (const auto &k : remove) sec.erase(k);
+        for (const auto &kv : set) sec[kv.first] = kv.second;
+        if (sec.empty()) local_values[file].erase(section);
+    }
+    return ok;
+}
+
 int Editor::copy_to_local(Source from, std::string &error)
 {
     const Ini_Values *src = values_of(from);

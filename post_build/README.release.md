@@ -314,6 +314,11 @@ Entries of an existing `achievements.json` keep their other languages and extra 
 Steam does not publish **stats** this way, `stats.json` is not touched. The game reads the achievements at start, restart it afterwards.  
 The download works without `disable_lan_only`: only the overlay's download threads may reach Steam, the game's own connections stay LAN-only.
 
+### DLCs from Steam
+The tab `DLCs from Steam` lists the DLCs of the running game from the public Steam store (`api/dlcforapp`, `api/appdetails` and `IStoreBrowseService/GetItems`), no Steam account or web API key is needed.  
+Every DLC shows whether it is new or already in `configs.app.ini` (local, local_save or global). Tick the DLCs you want and press `Write ... DLCs into configs.app.ini`: ticked DLCs are added to `[app::dlcs]` of the local `configs.app.ini` with their store name, unticked ones are removed when they are set locally, global entries and DLCs that are not in the store list stay as they are.  
+DLCs that are not listed in the store (hidden, retired or unreleased ones) are missing from the list, `unlock_all=1` reports every DLC as owned. Restart the game afterwards.
+
 If an `.EXAMPLE.ini` file changes, run `python tools/settings_schema/generate_settings_schema.py` to update the embedded copy in `dll/settings_schema_data.hpp`.
 
 ---

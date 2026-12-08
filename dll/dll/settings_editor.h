@@ -118,6 +118,9 @@ public:
     // all write functions write to the local steam_settings folder
     bool set_local(const Ini_Key &key, const std::string &value, std::string &error);
     bool remove_local(const Ini_Key &key, std::string &error);
+    // sets and removes many keys of one section with a single write
+    bool update_local_section(const std::string &file, const std::string &section,
+        const std::map<std::string, std::string> &set, const std::set<std::string> &remove, std::string &error);
     // copies every value that comes from the global (or local_save) folder into the local folder
     // returns the number of copied values, -1 on error
     int copy_to_local(Source from, std::string &error);

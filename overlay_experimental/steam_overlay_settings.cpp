@@ -7,6 +7,7 @@
 #ifdef EMU_OVERLAY
 
 #include "dll/dll.h"
+#include <charconv>
 
 #ifdef __WINDOWS__
 #include <shellapi.h>
@@ -111,6 +112,21 @@ enum GS_Text : int {
     GS_AchColHidden,
     GS_AchColPercent,
     GS_AchHiddenYes,
+    GS_TabDlcs,
+    GS_DlcInfo,
+    GS_DlcUnlockAll,
+    GS_DlcNone,
+    GS_DlcFound,
+    GS_DlcSelectAll,
+    GS_DlcSelectNone,
+    GS_DlcSelectNew,
+    GS_DlcWrite,
+    GS_DlcWritten,
+    GS_DlcColState,
+    GS_DlcStateNew,
+    GS_DlcStateGlobal,
+    GS_DlcOnlyConfig,
+    GS_DlcNoName,
 
     GS_Count
 };
@@ -210,6 +226,21 @@ const GS_Pair gs_texts[GS_Count] = {
     { "Hidden", "Versteckt" },
     { "Unlocked by", "Freigeschaltet von" },
     { "yes", "ja" },
+    { "DLCs from Steam", "DLCs von Steam" },
+    { "Lists the DLCs of App ID %u from the Steam store (no account or key needed) and writes the selected ones into [app::dlcs] of the local configs.app.ini. DLCs that are not listed in the store are missing, unlock_all=1 reports every DLC as owned.", "Listet die DLCs von App-ID %u aus dem Steam-Store (ohne Konto oder Key) und schreibt die ausgewählten in [app::dlcs] der lokalen configs.app.ini. DLCs, die nicht im Store stehen, fehlen; unlock_all=1 meldet jedes DLC als vorhanden." },
+    { "unlock_all is %s (%s), change it in the App tab", "unlock_all ist %s (%s), änderbar im Tab App" },
+    { "The Steam store lists no DLCs for this game", "Der Steam-Store führt für dieses Spiel keine DLCs" },
+    { "%d DLCs in the store, %d of them already in configs.app.ini", "%d DLCs im Store, davon %d schon in configs.app.ini" },
+    { "Select all", "Alle auswählen" },
+    { "Select none", "Keine auswählen" },
+    { "Select new", "Neue auswählen" },
+    { "Write %d DLCs into configs.app.ini", "%d DLCs in configs.app.ini schreiben" },
+    { "configs.app.ini: %d DLCs written, %d removed", "configs.app.ini: %d DLCs geschrieben, %d entfernt" },
+    { "State", "Status" },
+    { "new", "neu" },
+    { "global", "global" },
+    { "%d DLCs in configs.app.ini are not in the store list and stay as they are", "%d DLCs in configs.app.ini stehen nicht in der Store-Liste und bleiben unverändert" },
+    { "(no name in the store)", "(kein Name im Store)" },
 };
 
 constexpr int german_language_index = 10; // valid_languages[] in steam_overlay.cpp
@@ -953,6 +984,157 @@ void Steam_Overlay::render_gbe_achievements_tab()
     }
 }
 
+void Steam_Overlay::render_gbe_dlcs_tab()
+{
+    static const std::string app_file = "configs.app.ini";
+    static const std::string dlc_section = "app::dlcs";
+    const uint32 appid = settings->get_local_game_id().AppID();
+
+    if (gbe_dlc_job && gbe_dlc_job->finished) {
+        auto job = std::move(gbe_dlc_job);
+        if (job->ok) {
+            gbe_dlc_list = std::move(job->dlcs);
+            gbe_dlc_selected.clear();
+            for (const auto &d : *gbe_dlc_list) gbe_dlc_selected.insert(d.appid);
+            gbe_status.clear();
+        } else {
+            gbe_set_status(job->error, true);
+        }
+    }
+    const bool busy = !!gbe_dlc_job;
+
+    // DLC ids configured now (local, local_save or global), unlock_all is not a DLC
+    std::map<uint32, Source> configured{};
+    for (const auto &k : gbe_editor->keys(app_file, dlc_section)) {
+        uint32 id = 0;
+        auto r = std::from_chars(k.data(), k.data() + k.size(), id);
+        if (r.ec != std::errc() || r.ptr != k.data() + k.size() || !id) continue;
+        Source src = gbe_editor->effective(Ini_Key{ app_file, dlc_section, k });
+        if (src != Source::Default) configured[id] = src;
+    }
+
+    ImGui::TextWrapped(gbe_text(GS_DlcInfo), appid);
+    {
+        std::string unlock_all{};
+        Source src = gbe_editor->effective(Ini_Key{ app_file, dlc_section, "unlock_all" }, &unlock_all);
+        const char *src_text = gbe_text(src == Source::Default ? GS_SrcDefault : src == Source::Global ? GS_SrcGlobal : src == Source::Local ? GS_SrcLocal : GS_SrcLocalSave);
+        ImGui::TextColored(color_dim, gbe_text(GS_DlcUnlockAll), unlock_all.c_str(), src_text);
+    }
+    ImGui::Spacing();
+
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(gbe_text(GS_AchLoad))) {
+        auto job = std::make_shared<gbe_dlc::Job>();
+        std::thread([job, appid]() {
+            lan_only_allow_this_thread();
+            job->ok = gbe_dlc::fetch(appid, gbe_achgen::curl_http_get(), *job);
+            job->finished = true;
+        }).detach();
+        gbe_dlc_job = job;
+        gbe_dlc_list.reset();
+    }
+    ImGui::EndDisabled();
+    if (gbe_dlc_job) {
+        ImGui::SameLine();
+        if (ImGui::Button(gbe_text(GS_AchCancel))) gbe_dlc_job->cancel = true;
+        int done = gbe_dlc_job->done, total = gbe_dlc_job->total;
+        char label[64]{};
+        snprintf(label, sizeof(label), gbe_text(GS_AchLoading), done, total);
+        ImGui::SameLine();
+        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f, ImVec2(ImGui::GetFontSize() * 15, 0), label);
+    }
+
+    if (!gbe_dlc_list) return;
+    const auto &list = *gbe_dlc_list;
+    ImGui::Separator();
+    if (list.empty()) {
+        ImGui::TextColored(color_warn, "%s", gbe_text(GS_DlcNone));
+        return;
+    }
+
+    int already = 0;
+    std::set<uint32> in_store{};
+    for (const auto &d : list) {
+        in_store.insert(d.appid);
+        already += configured.count(d.appid) ? 1 : 0;
+    }
+    ImGui::TextColored(color_ok, gbe_text(GS_DlcFound), (int)list.size(), already);
+    int only_config = 0;
+    for (const auto &c : configured) only_config += in_store.count(c.first) ? 0 : 1;
+    if (only_config) ImGui::TextColored(color_dim, gbe_text(GS_DlcOnlyConfig), only_config);
+
+    if (ImGui::Button(gbe_text(GS_DlcSelectAll))) for (const auto &d : list) gbe_dlc_selected.insert(d.appid);
+    ImGui::SameLine();
+    if (ImGui::Button(gbe_text(GS_DlcSelectNone))) gbe_dlc_selected.clear();
+    ImGui::SameLine();
+    if (ImGui::Button(gbe_text(GS_DlcSelectNew))) {
+        gbe_dlc_selected.clear();
+        for (const auto &d : list) if (!configured.count(d.appid)) gbe_dlc_selected.insert(d.appid);
+    }
+    ImGui::SameLine();
+    char write_label[96]{};
+    snprintf(write_label, sizeof(write_label), gbe_text(GS_DlcWrite), (int)gbe_dlc_selected.size());
+    if (ImGui::Button(write_label)) {
+        // selected: added/renamed locally; deselected: removed when set locally, global entries stay
+        std::map<std::string, std::string> set{};
+        std::set<std::string> remove{};
+        for (const auto &d : list) {
+            const std::string k = std::to_string(d.appid);
+            if (gbe_dlc_selected.count(d.appid)) {
+                std::string current{};
+                bool has = gbe_editor->value_in(Source::Local, Ini_Key{ app_file, dlc_section, k }, &current);
+                // keep a name the user typed when the store has none
+                set[k] = d.name.size() ? d.name : (has && current.size() ? current : k);
+            } else if (gbe_editor->value_in(Source::Local, Ini_Key{ app_file, dlc_section, k })) {
+                remove.insert(k);
+            }
+        }
+        std::string error{};
+        if (gbe_editor->update_local_section(app_file, dlc_section, set, remove, error)) {
+            char msg[128]{};
+            snprintf(msg, sizeof(msg), gbe_text(GS_DlcWritten), (int)set.size(), (int)remove.size());
+            gbe_set_status(msg, false);
+            gbe_restart_needed = true;
+        } else {
+            gbe_set_status(error, true);
+        }
+    }
+
+    if (ImGui::BeginTable("##dlclist", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("App ID", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(gbe_text(GS_AchColName));
+        ImGui::TableSetupColumn(gbe_text(GS_DlcColState), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clipper;
+        clipper.Begin((int)list.size());
+        while (clipper.Step()) {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto &d = list[(size_t)i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                bool on = gbe_dlc_selected.count(d.appid) > 0;
+                if (ImGui::Checkbox(("##dlc" + std::to_string(d.appid)).c_str(), &on)) {
+                    if (on) gbe_dlc_selected.insert(d.appid);
+                    else gbe_dlc_selected.erase(d.appid);
+                }
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", d.appid);
+                ImGui::TableNextColumn();
+                if (d.name.size()) ImGui::TextUnformatted(d.name.c_str());
+                else ImGui::TextColored(color_dim, "%s", gbe_text(GS_DlcNoName));
+                ImGui::TableNextColumn();
+                auto c = configured.find(d.appid);
+                if (c == configured.end()) ImGui::TextColored(color_ok, "%s", gbe_text(GS_DlcStateNew));
+                else if (c->second == Source::Global) ImGui::TextUnformatted(gbe_text(GS_DlcStateGlobal));
+                else ImGui::TextUnformatted(gbe_text(c->second == Source::Local ? GS_SrcLocal : GS_SrcLocalSave));
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
 void Steam_Overlay::render_gbe_settings_window()
 {
     if (!show_gbe_settings) return;
@@ -1036,6 +1218,10 @@ void Steam_Overlay::render_gbe_settings_window()
             }
             if (ImGui::BeginTabItem(gbe_text(GS_TabAchievements))) {
                 render_gbe_achievements_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(gbe_text(GS_TabDlcs))) {
+                render_gbe_dlcs_tab();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
