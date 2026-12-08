@@ -4,6 +4,12 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_03b-combined`
+
+- **Overlay: thread safety of images** (review of [Detanup01/gbe_fork#658](https://github.com/Detanup01/gbe_fork/pull/658)): avatars and achievement icons are stored by game threads while the overlay reads them, the image store is now locked. An achievement icon that could not be loaded because the emu was busy is retried on the next frame instead of a whole round later.
+
+Tested: build only, not yet in a game.
+
 ## Changes since `release-2026_12_03-combined`
 
 - **Overlay: achievements from Steam without `disable_lan_only`:** the LAN-only network hooks blocked the download ("Could not connect to server"). Only the overlay's download threads may reach Steam now, every other connection of the game stays LAN-only.
