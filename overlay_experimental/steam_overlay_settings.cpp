@@ -277,7 +277,17 @@ int count_lines(const std::string &s)
     return s.back() == '\n' ? n : n + 1;
 }
 
-void open_folder(const std::string &path)
+std::string timestamp()
+{
+    char buf[32]{};
+    std::time_t now = std::time(nullptr);
+    std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", std::localtime(&now));
+    return buf;
+}
+
+}
+
+void Steam_Overlay::gbe_open_folder(const std::string &path)
 {
     std::error_code ec{};
     std::filesystem::create_directories(std::filesystem::u8path(path), ec);
@@ -300,20 +310,15 @@ void open_folder(const std::string &path)
 #endif
 }
 
-std::string timestamp()
-{
-    char buf[32]{};
-    std::time_t now = std::time(nullptr);
-    std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", std::localtime(&now));
-    return buf;
-}
-
-}
-
 const char* Steam_Overlay::gbe_text(int id) const
 {
     if (id < 0 || id >= GS_Count) return "";
-    return current_language == german_language_index ? gs_texts[id].de : gs_texts[id].en;
+    return gbe_german() ? gs_texts[id].de : gs_texts[id].en;
+}
+
+bool Steam_Overlay::gbe_german() const
+{
+    return current_language == german_language_index;
 }
 
 bool Steam_Overlay::gbe_settings_button()
@@ -592,11 +597,11 @@ void Steam_Overlay::render_gbe_transfer_tab()
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button((std::string(gbe_text(GS_OpenFolder)) + "##export").c_str())) open_folder(export_dir);
+    if (ImGui::Button((std::string(gbe_text(GS_OpenFolder)) + "##export").c_str())) gbe_open_folder(export_dir);
 
     ImGui::SeparatorText(gbe_text(GS_ImportApply));
     ImGui::TextWrapped(gbe_text(GS_ImportFolder), import_dir.c_str());
-    if (ImGui::Button((std::string(gbe_text(GS_OpenFolder)) + "##import").c_str())) open_folder(import_dir);
+    if (ImGui::Button((std::string(gbe_text(GS_OpenFolder)) + "##import").c_str())) gbe_open_folder(import_dir);
     ImGui::SameLine();
     bool refresh = ImGui::Button(gbe_text(GS_Refresh));
     if (refresh || gbe_import_files.empty()) {
@@ -1222,6 +1227,10 @@ void Steam_Overlay::render_gbe_settings_window()
             }
             if (ImGui::BeginTabItem(gbe_text(GS_TabDlcs))) {
                 render_gbe_dlcs_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(gbe_mods_tab_name())) {
+                render_gbe_mods_tab();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

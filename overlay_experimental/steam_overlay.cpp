@@ -390,6 +390,7 @@ void Steam_Overlay::create_fonts()
         font_builder.AddText(ach.description.c_str());
     }
     add_gbe_settings_font_text();
+    add_gbe_mods_font_text();
     for (int i = 0; i < TRANSLATION_NUMBER_OF_LANGUAGES; i++) {
         font_builder.AddText(translationChat[i]);
         font_builder.AddText(translationCopyId[i]);
@@ -3118,6 +3119,7 @@ void Steam_Overlay::steam_run_callback()
 
     steam_run_callback_update_my_lobby();
     gbe_send_compare_request();
+    gbe_mods_check_offers();
 
     // if variable == true, then set it to false and return true (because state was changed) in that case
     bool yes_clicked = true;

@@ -37,44 +37,61 @@ static size_t curl_write(char *data, size_t size, size_t nmemb, void *userp)
     return n;
 }
 
+static bool curl_request(const std::string &url, const std::string *form_data, size_t max_size, std::string &body, std::string &error)
+{
+    body.clear();
+    CURL *c = curl_easy_init();
+    if (!c) {
+        error = "curl_easy_init() failed";
+        return false;
+    }
+    std::pair<std::string *, size_t> ctx{ &body, max_size };
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    if (form_data) {
+        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)form_data->size());
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, form_data->c_str());
+    } else {
+        curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+    }
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, HTTP_TIMEOUT_SEC);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "gbe_fork");
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, curl_write);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &ctx);
+    // shortcut: no certificate check, the emu's curl uses mbedtls without a CA bundle (same as steam_http.cpp);
+    // the data is public and only parsed as json / written as image files. Ship a CA bundle to verify.
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+
+    CURLcode res = curl_easy_perform(c);
+    long status = 0;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_cleanup(c);
+
+    if (res != CURLE_OK) {
+        error = res == CURLE_WRITE_ERROR ? "response too large" : curl_easy_strerror(res);
+        return false;
+    }
+    if (status != 200) {
+        error = "HTTP " + std::to_string(status);
+        return false;
+    }
+    return true;
+}
+
 Http_Get curl_http_get()
 {
     return [](const std::string &url, size_t max_size, std::string &body, std::string &error) {
-        body.clear();
-        CURL *c = curl_easy_init();
-        if (!c) {
-            error = "curl_easy_init() failed";
-            return false;
-        }
-        std::pair<std::string *, size_t> ctx{ &body, max_size };
-        curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
-        curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(c, CURLOPT_TIMEOUT, HTTP_TIMEOUT_SEC);
-        curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(c, CURLOPT_USERAGENT, "gbe_fork");
-        curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, curl_write);
-        curl_easy_setopt(c, CURLOPT_WRITEDATA, &ctx);
-        // shortcut: no certificate check, the emu's curl uses mbedtls without a CA bundle (same as steam_http.cpp);
-        // the data is public and only parsed as json / written as image files. Ship a CA bundle to verify.
-        curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+        return curl_request(url, nullptr, max_size, body, error);
+    };
+}
 
-        CURLcode res = curl_easy_perform(c);
-        long status = 0;
-        curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-        curl_easy_cleanup(c);
-
-        if (res != CURLE_OK) {
-            error = res == CURLE_WRITE_ERROR ? "response too large" : curl_easy_strerror(res);
-            return false;
-        }
-        if (status != 200) {
-            error = "HTTP " + std::to_string(status);
-            return false;
-        }
-        return true;
+Http_Post curl_http_post()
+{
+    return [](const std::string &url, const std::string &form_data, size_t max_size, std::string &body, std::string &error) {
+        return curl_request(url, &form_data, max_size, body, error);
     };
 }
 
