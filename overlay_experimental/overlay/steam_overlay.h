@@ -17,6 +17,7 @@
 #include "overlay/steam_overlay_stats.h"
 #include "dll/settings_editor.h"
 #include "dll/achievement_generator.h"
+#include "dll/mod_share.h"
 
 static constexpr size_t max_chat_len = 768;
 
@@ -192,6 +193,20 @@ class Steam_Overlay
     std::set<std::string> gbe_ach_langs{};
     std::string gbe_ach_backup{};
     int gbe_ach_current = -2; // achievements in the current achievements.json, -1 missing, -2 not read yet
+
+    // "Workshop mods" tab, steam_overlay_mods.cpp
+    enum class Mods_Action : uint8 { Scan, Import, Export, Details, Create };
+    std::shared_ptr<gbe_mods::Job> gbe_mods_job{};
+    Mods_Action gbe_mods_action = Mods_Action::Scan;
+    bool gbe_mods_rescan = true;
+    std::vector<gbe_mods::Mod> gbe_mods_list{};
+    std::set<uint64> gbe_mods_selected{};
+    std::vector<gbe_mods::Source> gbe_mods_sources{};
+    std::set<std::string> gbe_mods_sources_selected{}; // Source::dir
+    char gbe_mods_new_id[24]{};
+    uint64 gbe_mods_friend{};
+    gbe_mods::Share::List_View gbe_mods_theirs{};
+    std::set<uint64> gbe_mods_received{}; // friends whose finished transfer was already handled
 
     // warn when using local save
     bool warn_local_save = false;
@@ -450,6 +465,7 @@ class Steam_Overlay
 
     // "GBE settings" window, steam_overlay_settings.cpp
     const char *gbe_text(int id) const;
+    bool gbe_german() const;
     bool gbe_settings_button(); // main window
     bool gbe_compare_button();  // friend context menu
     void add_gbe_settings_font_text();
@@ -462,6 +478,16 @@ class Steam_Overlay
     void render_gbe_transfer_tab();
     void render_gbe_compare_tab();
     void render_gbe_achievements_tab();
+    void add_gbe_mods_font_text();
+    const char *gbe_mods_tab_name() const;
+    void gbe_mods_start(Mods_Action action, std::function<bool(gbe_mods::Job &)> work);
+    void gbe_mods_check_offers(); // steam callback thread
+    void render_gbe_mods_tab();
+    void render_gbe_mods_transfers();
+    void render_gbe_mods_own();
+    void render_gbe_mods_import();
+    void render_gbe_mods_compare();
+    static void gbe_open_folder(const std::string &path);
     void gbe_send_compare_request();
     void gbe_compare_response(Common_Message *msg);
 

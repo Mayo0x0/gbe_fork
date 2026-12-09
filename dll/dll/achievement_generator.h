@@ -49,6 +49,9 @@ struct Result {
 // returns false and sets error when the download fails, the body is limited to max_size bytes
 using Http_Get = std::function<bool(const std::string &url, size_t max_size, std::string &body, std::string &error)>;
 Http_Get curl_http_get();
+// same, but sends form_data ("a=1&b=2") as a POST request
+using Http_Post = std::function<bool(const std::string &url, const std::string &form_data, size_t max_size, std::string &body, std::string &error)>;
+Http_Post curl_http_post();
 
 // background job shared between the overlay and the worker thread,
 // result/error/written are only read once finished is true

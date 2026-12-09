@@ -410,6 +410,30 @@ message Settings_Sync {
     bytes snapshot = 3; // json, without SteamID/name, see dll/settings_editor.cpp
 }
 
+// workshop mods: compare with a friend and send mods to them, see dll/dll/mod_share.h
+message Mod_Sync {
+    enum Types {
+        LIST_REQUEST = 0; // asks for the receiver's mods
+        LIST = 1; // json: [{id, title, hash, size, files}]
+        OFFER = 2; // json like LIST, the receiver has to accept it in the overlay
+        MANIFEST_REQUEST = 3; // mod_id
+        MANIFEST = 4; // json: {files: [[path, size, sha256]], images: [...], entry: {mods.json fields}}
+        DATA_REQUEST = 5; // mod_id, file_index, offset
+        DATA = 6;
+        END = 7; // empty error: everything received, otherwise declined/cancelled/failed
+    }
+
+    Types type = 1;
+    uint64 request_id = 2; // of the list request or the offer
+    uint32 appid = 3;
+    bytes json = 4;
+    uint64 mod_id = 5;
+    uint32 file_index = 6; // files first, then images
+    uint64 offset = 7;
+    bytes data = 8;
+    string error = 9;
+}
+
 message Common_Message {
     uint64 source_id = 1; // SteamID64 of the sender
     uint64 dest_id = 2; // SteamID64 of the target receiver
@@ -432,6 +456,7 @@ message Common_Message {
         Steam_User_Stats_Messages steam_user_stats_messages = 18;
         GameServer_Items_Messages gameserver_items_messages = 19;
         Settings_Sync settings_sync = 20;
+        Mod_Sync mod_sync = 21;
     }
 
     uint32 source_ip = 128;

@@ -20,6 +20,7 @@
 
 #include "base.h"
 #include "overlay/steam_overlay.h"
+#include "mod_share.h"
 
 struct Avatar_Numbers {
     int smallest{};
@@ -99,6 +100,9 @@ public ISteamFriends
 public:
     Steam_Friends(Settings* settings, class Local_Storage* local_storage, Networking* network, SteamCallResults* callback_results, SteamCallBacks* callbacks, RunEveryRunCB* run_every_runcb, Steam_Overlay* overlay);
     ~Steam_Friends();
+
+    // workshop mods: answers comparisons, sends and receives mods, controlled by the overlay
+    std::unique_ptr<gbe_mods::Share> mod_share{};
 
     void resend_friend_data();
 

@@ -215,6 +215,16 @@ Steam_Friends::Steam_Friends(Settings* settings, class Local_Storage* local_stor
     this->network->setCallback(CALLBACK_ID_FRIEND_MESSAGES, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
     this->network->setCallback(CALLBACK_ID_USER_STATUS, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
     this->network->setCallback(CALLBACK_ID_SETTINGS_SYNC, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
+    this->network->setCallback(CALLBACK_ID_MOD_SYNC, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
+
+    mod_share = std::make_unique<gbe_mods::Share>(Local_Storage::get_game_settings_path(), [this](uint64 dest, const Mod_Sync &sync) {
+        Common_Message msg{};
+        msg.set_source_id(this->settings->get_local_steam_id().ConvertToUint64());
+        msg.set_dest_id(dest);
+        *msg.mutable_mod_sync() = sync;
+        return this->network->sendTo(&msg, true);
+    });
+
     this->run_every_runcb->add(&Steam_Friends::steam_friends_run_every_runcb, this);
 
     if (settings->auto_send_invite_hotkey.size()) {
@@ -232,6 +242,7 @@ Steam_Friends::~Steam_Friends()
     this->network->rmCallback(CALLBACK_ID_FRIEND_MESSAGES, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
     this->network->rmCallback(CALLBACK_ID_USER_STATUS, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
     this->network->rmCallback(CALLBACK_ID_SETTINGS_SYNC, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
+    this->network->rmCallback(CALLBACK_ID_MOD_SYNC, settings->get_local_steam_id(), &Steam_Friends::steam_friends_callback, this);
 	this->run_every_runcb->remove(&Steam_Friends::steam_friends_run_every_runcb, this);
 }
 
@@ -1543,6 +1554,8 @@ void Steam_Friends::RunCallbacks()
 {
 	// PRINT_DEBUG_ENTRY();
     check_invite_hotkey();
+    mod_share->set_appid(settings->get_local_game_id().AppID());
+    mod_share->run();
 
     if (settings->get_lobby() != lobby_id) {
         lobby_id = settings->get_lobby();
@@ -1599,10 +1612,16 @@ void Steam_Friends::Callback(Common_Message *msg)
         return;
     }
 
+    if (msg->has_mod_sync()) {
+        if (find_friend((uint64)msg->source_id())) mod_share->handle(msg->source_id(), msg->mod_sync());
+        return;
+    }
+
     if (msg->has_low_level()) {
         if (msg->low_level().type() == Low_Level::DISCONNECT) {
             PRINT_DEBUG("Disconnect");
             uint64 id = msg->source_id();
+            mod_share->friend_gone(id);
             auto f = std::find_if(friends.begin(), friends.end(), [&id](Friend const& item) { return item.id() == id; });
             if (friends.end() != f) {
                 persona_change((uint64)f->id(), k_EPersonaChangeStatus);

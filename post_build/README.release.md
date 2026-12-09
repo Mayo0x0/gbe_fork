@@ -314,6 +314,14 @@ Entries of an existing `achievements.json` keep their other languages and extra 
 Steam does not publish **stats** this way, `stats.json` is not touched. The game reads the achievements at start, restart it afterwards.  
 The download works without `disable_lan_only`: only the overlay's download threads may reach Steam, the game's own connections stay LAN-only.
 
+### Workshop mods
+The tab `Workshop mods` manages the mods in `steam_settings/mods`. Changes apply after restarting the game.
+* **My mods:** title, size and SHA-256 hash of every mod. `Export` copies the selected mods into a folder in `GSE Saves/exports/`, `Get details from Steam` writes title, description, tags, owner, dates and the preview image into `mods.json` and `mod_images` (public Steam web API, no account or key).
+* **Import:** lists the mods in Steam's own workshop folder (`steamapps/workshop/content/<app id>`) and in `GSE Saves/imports/`, either exported folders or mod folders named after their workshop ID. An exported mod is checked against the hash in its `manifest.json`. `Create mod folder` creates the folders and the `mods.json` entry for a workshop ID.
+* **Friends:** `Compare mods` shows which mods are the same, different or missing on one side, the friend's emu answers with ID, title, size and hash of its mods. `Send selected mods` offers mods to a friend who plays the same game, the transfer starts after the friend accepts in the same tab. Every file is checked by hash before the mod is installed. Over a relay server this can be slow.
+
+A replaced mod and the previous `mods.json` are kept in `steam_settings/mods_backup/<date>/`, delete that folder when you don't need them anymore. The tab does not download mods from the workshop. Only accept mods from people you trust, mods can contain scripts.
+
 If an `.EXAMPLE.ini` file changes, run `python tools/settings_schema/generate_settings_schema.py` to update the embedded copy in `dll/settings_schema_data.hpp`.
 
 ---

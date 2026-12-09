@@ -585,6 +585,11 @@ void Networking::do_callbacks_message(Common_Message *msg)
         PRINT_DEBUG("has_settings_sync");
         run_callbacks(CALLBACK_ID_SETTINGS_SYNC, msg);
     }
+
+    if (msg->has_mod_sync()) {
+        PRINT_DEBUG("has_mod_sync");
+        run_callbacks(CALLBACK_ID_MOD_SYNC, msg);
+    }
 }
 
 bool Networking::handle_tcp(Common_Message *msg, struct TCP_Socket &socket)
