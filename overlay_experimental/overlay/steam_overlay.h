@@ -17,6 +17,7 @@
 #include "overlay/steam_overlay_stats.h"
 #include "dll/settings_editor.h"
 #include "dll/achievement_generator.h"
+#include "dll/dlc_crawler.h"
 
 static constexpr size_t max_chat_len = 768;
 
@@ -192,6 +193,10 @@ class Steam_Overlay
     std::set<std::string> gbe_ach_langs{};
     std::string gbe_ach_backup{};
     int gbe_ach_current = -2; // achievements in the current achievements.json, -1 missing, -2 not read yet
+
+    std::shared_ptr<gbe_dlc::Job> gbe_dlc_job{};
+    std::optional<std::vector<gbe_dlc::Dlc>> gbe_dlc_list{};
+    std::set<uint32> gbe_dlc_selected{};
 
     // warn when using local save
     bool warn_local_save = false;
@@ -462,6 +467,7 @@ class Steam_Overlay
     void render_gbe_transfer_tab();
     void render_gbe_compare_tab();
     void render_gbe_achievements_tab();
+    void render_gbe_dlcs_tab();
     void gbe_send_compare_request();
     void gbe_compare_response(Common_Message *msg);
 
