@@ -4,6 +4,19 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_08-combined`
+
+Two new tabs in the `GBE settings` window of the overlay (experimental build). Both players need this version to compare or send mods.
+
+- **DLCs from Steam:** lists the DLCs of the running game from the public Steam store (no account or web API key) with their names and whether they are already in `configs.app.ini`. The ticked ones are written into `[app::dlcs]` of the local `configs.app.ini`. DLCs that are not in the store (hidden, retired) are missing, `unlock_all=1` covers those.
+- **Workshop mods:** manages `steam_settings/mods`.
+  - My mods: title, size and SHA-256 hash; enable/disable (the game no longer gets the mod, the files stay), delete, export as a folder, title/description/tags/preview image from Steam.
+  - Import from Steam's own workshop folder (titles are shown before the import) and from `GSE Saves/imports/`; `Create mod folder` sets up the folders and the `mods.json` entry for a workshop ID.
+  - Friends: `Compare mods` shows by hash which mods are the same, different or missing on one side. Mods can be sent to a friend (the friend accepts first) or requested from a friend (received without a second question once the friend sends them). Every file is checked by hash before the mod is installed.
+  - Hashes are only calculated when needed and stored in `steam_settings/mods_hashes.json`, so only new and changed files are read again. A replaced or deleted mod is gone, there is no backup. The tab does not download mods from the workshop.
+
+Tested: sending mods between two game instances with their own game folders on one PC. DLC list and Steam lookups against the live Steam API. Not tested between two PCs or over a relay server yet.
+
 ## Changes since `release-2026_12_03b-combined`
 
 - **Overlay: thread safety of images** (review of [Detanup01/gbe_fork#658](https://github.com/Detanup01/gbe_fork/pull/658)): avatars and achievement icons are stored by game threads while the overlay reads them, the image store is now locked. An achievement icon that could not be loaded because the emu was busy is retried on the next frame instead of a whole round later.
