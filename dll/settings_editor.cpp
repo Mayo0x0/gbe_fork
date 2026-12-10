@@ -350,7 +350,7 @@ bool Editor::is_personal(const Ini_Key &key)
         return key.key == "account_name" || key.key == "account_steamid" || key.key == "alt_steamid" || key.key == "ticket";
     }
     // a secret, the friend in the same relay room knows it anyway
-    return key.file == "configs.main.ini" && key.section == "main::connectivity" && key.key == "relay_password";
+    return key.file == "configs.main.ini" && key.section == "main::connectivity" && (key.key == "relay_password" || key.key == "relay_room_key");
 }
 
 static std::vector<Key_Schema> parse_schema()
