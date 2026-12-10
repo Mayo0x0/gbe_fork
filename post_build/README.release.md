@@ -321,7 +321,7 @@ DLCs that are not listed in the store (hidden, retired or unreleased ones) are m
 
 ### Workshop mods
 The tab `Workshop mods` manages the mods in `steam_settings/mods`. Changes apply after restarting the game.
-* **My mods:** title, size and SHA-256 hash of every mod. `Export` copies the selected mods into a folder in `GSE Saves/exports/`, `Get details from Steam` writes title, description, tags, owner, dates and the preview image into `mods.json` and `mod_images` (public Steam web API, no account or key).
+* **My mods:** title, size and SHA-256 hash of every mod. The hashes are calculated when you compare or send mods, or with `Calculate hashes`. They are stored in `steam_settings/mods_hashes.json`, so only new and changed files are read again. `Export` copies the selected mods into a folder in `GSE Saves/exports/`, `Get details from Steam` writes title, description, tags, owner, dates and the preview image into `mods.json` and `mod_images` (public Steam web API, no account or key).
 * **Import:** lists the mods in Steam's own workshop folder (`steamapps/workshop/content/<app id>`) and in `GSE Saves/imports/`, either exported folders or mod folders named after their workshop ID. An exported mod is checked against the hash in its `manifest.json`. `Create mod folder` creates the folders and the `mods.json` entry for a workshop ID.
 * **Friends:** `Compare mods` shows which mods are the same, different or missing on one side, the friend's emu answers with ID, title, size and hash of its mods. `Send selected mods` offers mods to a friend who plays the same game, the transfer starts after the friend accepts in the same tab. Every file is checked by hash before the mod is installed. Over a relay server this can be slow.
 

@@ -273,37 +273,107 @@ static bool process_file(const fs::path &src, const fs::path *dest, std::string 
     return true;
 }
 
-struct Cached_Hash {
-    uint64 size;
-    fs::file_time_type time;
-    std::string sha256;
+struct Known_Hash {
+    uint64 size = 0;
+    int64 time = 0; // last write time, only compared for equality
+    std::string sha256{};
 };
-static std::mutex hash_cache_mutex{};
-static std::map<std::string, Cached_Hash> hash_cache{};
+static std::mutex known_mutex{};
+// settings_dir -> path below it -> hash, loaded from mods_hashes.json on first use
+static std::map<std::string, std::map<std::string, Known_Hash>> known_hashes{};
+static const char HASHES_FILE[] = "mods_hashes.json";
 
-static bool hash_files(const fs::path &dir, std::vector<File_Entry> &files, Job &job)
+// known_mutex is held
+static std::map<std::string, Known_Hash>& known_for(const std::string &settings_dir)
 {
+    auto it = known_hashes.find(settings_dir);
+    if (it != known_hashes.end()) return it->second;
+    auto &known = known_hashes[settings_dir];
+    std::string text{};
+    if (!read_file(fs::u8path(settings_dir) / HASHES_FILE, text)) return known;
+    const auto j = nlohmann::json::parse(text, nullptr, false);
+    if (!j.is_object()) return known;
+    for (auto e = j.begin(); e != j.end(); ++e) {
+        const auto &v = e.value();
+        if (!v.is_array() || v.size() != 3 || !v[0].is_number_unsigned() || !v[1].is_number_integer() || !v[2].is_string()) continue;
+        known[e.key()] = Known_Hash{ v[0].get<uint64>(), v[1].get<int64>(), v[2].get<std::string>() };
+    }
+    return known;
+}
+
+// known_mutex is held; the file only saves time, so a failed write doesn't matter
+static void save_known(const std::string &settings_dir)
+{
+    auto j = nlohmann::json::object();
+    for (const auto &k : known_for(settings_dir)) j[k.first] = { k.second.size, k.second.time, k.second.sha256 };
+    std::string ignored{};
+    write_file(fs::u8path(settings_dir) / HASHES_FILE, j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), ignored);
+}
+
+static bool write_time(const fs::path &path, int64 &time)
+{
+    std::error_code ec{};
+    time = (int64)fs::last_write_time(path, ec).time_since_epoch().count();
+    return !ec;
+}
+
+static std::string known_key(const char *folder, uint64 id, const std::string &path)
+{
+    return std::string(folder) + "/" + std::to_string(id) + "/" + path;
+}
+
+// fills in the hashes that are still valid, returns the number of bytes without one
+static uint64 use_known(const std::string &settings_dir, const char *folder, uint64 id, std::vector<File_Entry> &files)
+{
+    std::lock_guard lock(known_mutex);
+    const auto &known = known_for(settings_dir);
+    uint64 missing = 0;
     for (auto &f : files) {
-        const fs::path path = dir / fs::u8path(f.path);
-        const std::string key = path.u8string();
-        std::error_code ec{};
-        const auto time = fs::last_write_time(path, ec);
-        if (!ec) {
-            std::lock_guard lock(hash_cache_mutex);
-            auto c = hash_cache.find(key);
-            if (c != hash_cache.end() && c->second.size == f.size && c->second.time == time) {
-                f.sha256 = c->second.sha256;
-                job.done += f.size;
-                continue;
-            }
-        }
-        if (!process_file(path, nullptr, f.sha256, job)) return false;
-        if (!ec) {
-            std::lock_guard lock(hash_cache_mutex);
-            hash_cache[key] = Cached_Hash{ f.size, time, f.sha256 };
+        const std::string key = known_key(folder, id, f.path);
+        const auto k = known.find(key);
+        int64 time = 0;
+        if (k != known.end() && k->second.size == f.size && write_time(fs::u8path(settings_dir) / fs::u8path(key), time) && k->second.time == time) {
+            f.sha256 = k->second.sha256;
+        } else {
+            missing += f.size;
         }
     }
+    return missing;
+}
+
+static bool hash_missing(const std::string &settings_dir, const char *folder, uint64 id, std::vector<File_Entry> &files, Job &job)
+{
+    for (auto &f : files) {
+        if (f.sha256.size()) continue;
+        const std::string key = known_key(folder, id, f.path);
+        const fs::path path = fs::u8path(settings_dir) / fs::u8path(key);
+        int64 time = 0;
+        const bool has_time = write_time(path, time); // before reading, a change meanwhile must not go unnoticed
+        if (!process_file(path, nullptr, f.sha256, job)) {
+            f.sha256.clear();
+            return false;
+        }
+        if (!has_time) continue;
+        std::lock_guard lock(known_mutex);
+        known_for(settings_dir)[key] = Known_Hash{ f.size, time, f.sha256 };
+    }
     return true;
+}
+
+void remember_hashes(const std::string &settings_dir, uint64 id, const std::vector<File_Entry> &files, const std::vector<File_Entry> &images)
+{
+    std::lock_guard lock(known_mutex);
+    auto &known = known_for(settings_dir);
+    auto add = [&](const char *folder, const std::vector<File_Entry> &list) {
+        for (const auto &f : list) {
+            const std::string key = known_key(folder, id, f.path);
+            int64 time = 0;
+            if (write_time(fs::u8path(settings_dir) / fs::u8path(key), time)) known[key] = Known_Hash{ f.size, time, f.sha256 };
+        }
+    };
+    add("mods", files);
+    add("mod_images", images);
+    save_known(settings_dir);
 }
 
 static uint64 sum_size(const std::vector<File_Entry> &files)
@@ -444,7 +514,7 @@ static bool update_mods_json(const std::map<uint64, nlohmann::json> &entries, bo
 
 // ---------------------------------------------------------------- scan
 
-bool scan(const std::string &settings_dir, Job &job)
+bool scan(const std::string &settings_dir, Job &job, const std::function<bool(uint64 id)> &want_hash)
 {
     nlohmann::json mods_json{};
     bool exists = false;
@@ -453,7 +523,7 @@ bool scan(const std::string &settings_dir, Job &job)
     if (!load_mods_json(fs::u8path(settings_dir) / "mods.json", mods_json, exists, ignored)) exists = false;
 
     std::vector<Mod> mods{};
-    uint64 total = 0;
+    uint64 missing = 0;
     for (auto id : id_folders(fs::u8path(settings_dir) / "mods")) {
         Mod m{};
         m.id = id;
@@ -461,7 +531,8 @@ bool scan(const std::string &settings_dir, Job &job)
         if (!list_files(image_path(settings_dir, id), m.images, job.error)) return false;
         m.size = sum_size(m.files);
         m.file_count = (uint32)m.files.size();
-        total += m.size + sum_size(m.images);
+        const uint64 unknown = use_known(settings_dir, "mods", id, m.files) + use_known(settings_dir, "mod_images", id, m.images);
+        if (want_hash(id)) missing += unknown;
         const std::string key = std::to_string(id);
         m.listed = !exists || mods_json.contains(key);
         if (mods_json.contains(key)) m.entry = clean_entry(mods_json[key]);
@@ -469,14 +540,28 @@ bool scan(const std::string &settings_dir, Job &job)
         mods.push_back(std::move(m));
     }
 
-    job.total = total;
+    job.total = missing;
+    bool ok = true;
     for (auto &m : mods) {
-        if (!hash_files(mod_path(settings_dir, m.id), m.files, job)) return false;
-        if (!hash_files(image_path(settings_dir, m.id), m.images, job)) return false;
-        m.hash = mod_hash(m.files);
+        ok = ok && (!want_hash(m.id) || (hash_missing(settings_dir, "mods", m.id, m.files, job) && hash_missing(settings_dir, "mod_images", m.id, m.images, job)));
+        auto hashed = [](const File_Entry &f) { return f.sha256.size() > 0; };
+        if (std::all_of(m.files.begin(), m.files.end(), hashed) && std::all_of(m.images.begin(), m.images.end(), hashed)) m.hash = mod_hash(m.files);
+    }
+
+    if (job.done) {
+        // also after a cancel; files that are gone are dropped
+        std::set<std::string> keys{};
+        for (const auto &m : mods) {
+            for (const auto &f : m.files) keys.insert(known_key("mods", m.id, f.path));
+            for (const auto &f : m.images) keys.insert(known_key("mod_images", m.id, f.path));
+        }
+        std::lock_guard lock(known_mutex);
+        auto &known = known_for(settings_dir);
+        for (auto k = known.begin(); k != known.end();) k = keys.count(k->first) ? std::next(k) : known.erase(k);
+        save_known(settings_dir);
     }
     job.mods = std::move(mods);
-    return true;
+    return ok;
 }
 
 // ---------------------------------------------------------------- create, install
@@ -725,6 +810,7 @@ bool import_mods(const std::vector<Source> &sources, const std::string &settings
             fs::remove_all(staged, ec);
             return false;
         }
+        remember_hashes(settings_dir, s.id, files[i], images[i]);
         ++job.count;
     }
     return true;

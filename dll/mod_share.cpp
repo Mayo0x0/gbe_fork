@@ -164,7 +164,7 @@ void Share::offer(uint64 friend_id, const std::vector<Mod> &mods)
     out.offer_id = new_id();
     auto j = nlohmann::json::array();
     for (const auto &m : mods) {
-        if (m.files.empty()) continue;
+        if (m.files.empty() || m.hash.empty()) continue;
         j.push_back(mod_summary(m, transfer_size(m)));
         out.total += transfer_size(m);
         out.mods.push_back(m);
@@ -274,7 +274,7 @@ void Share::run(Clock::time_point now)
         list_waiting.clear();
     } else if (!scan_job && list_waiting.size()) {
         scan_job = std::make_shared<Job>();
-        start(scan_job, [dir = settings_dir](Job &job) { return scan(dir, job); });
+        start(scan_job, [dir = settings_dir](Job &job) { return scan(dir, job, [](uint64) { return true; }); });
     }
 
     for (auto &kv : outgoing) {
@@ -460,6 +460,20 @@ void Share::fail(uint64 from, Incoming &in, const std::string &error, bool tell)
     if (tell) send_end(from, in.offer_id, error);
 }
 
+bool Share::install(Incoming &in, std::string &error)
+{
+    const uint64 id = in.mods[in.mod].id;
+    if (!install_staged(id, in.entry, settings_dir, in.stamp, error)) return false;
+    std::vector<File_Entry> files{}, images{};
+    for (auto f : in.files) {
+        const bool image = f.path.compare(0, 6, "image/") == 0;
+        f.path.erase(0, f.path.find('/') + 1);
+        (image ? images : files).push_back(std::move(f));
+    }
+    remember_hashes(settings_dir, id, files, images);
+    return true;
+}
+
 void Share::request_manifest(uint64 from, Incoming &in, Clock::time_point now)
 {
     in.last = now;
@@ -586,7 +600,7 @@ void Share::on_manifest(uint64 from, const Mod_Sync &msg, Clock::time_point now)
     if (in.write_file < in.files.size()) return;
 
     // only empty files, nothing to wait for
-    if (!install_staged(offered.id, in.entry, settings_dir, in.stamp, error)) {
+    if (!install(in, error)) {
         fail(from, in, error, true);
         return;
     }
@@ -630,7 +644,7 @@ void Share::on_data(uint64 from, const Mod_Sync &msg, Clock::time_point now)
         error = "can't write " + f.path;
     }
     if (error.empty() && in.write_file == in.files.size()) {
-        if (install_staged(in.mods[in.mod].id, in.entry, settings_dir, in.stamp, error)) {
+        if (install(in, error)) {
             ++in.mod;
             next_mod(from, in, now);
             return;

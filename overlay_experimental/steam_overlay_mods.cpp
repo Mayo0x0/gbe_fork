@@ -73,6 +73,13 @@ enum MT_Text : int {
     MT_DoneDetails,
     MT_DoneCreate,
     MT_FoldersCreated,
+    MT_Hashing,
+    MT_Importing,
+    MT_Exporting,
+    MT_CalcHashes,
+    MT_CalcHashesTip,
+    MT_NoHash,
+    MT_HashMissing,
 
     MT_Count
 };
@@ -142,6 +149,13 @@ const MT_Pair mt_texts[MT_Count] = {
     { "Details of %d mods written", "Details von %d Mods geschrieben" },
     { "Mod folder created, put the mod's files into it", "Mod-Ordner angelegt, lege die Dateien des Mods dort ab" },
     { "Folders created", "Ordner angelegt" },
+    { "Calculating hashes", "Berechne Hashes" },
+    { "Importing", "Importiere" },
+    { "Exporting", "Exportiere" },
+    { "Calculate hashes", "Hashes berechnen" },
+    { "Needed to compare and send mods, this also happens by itself then. Reads all new and changed mod files once.", "Nötig zum Vergleichen und Senden von Mods, passiert dann auch von selbst. Liest alle neuen und geänderten Mod-Dateien einmal." },
+    { "no hash yet", "noch kein Hash" },
+    { "%d of your mods have no hash yet", "%d deiner Mods haben noch keinen Hash" },
 };
 
 const ImVec4 color_ok{ 0.3f, 0.85f, 0.3f, 1.0f };
@@ -202,6 +216,26 @@ void Steam_Overlay::gbe_mods_start(Mods_Action action, std::function<bool(Job &)
     start(gbe_mods_job, std::move(work));
 }
 
+void Steam_Overlay::gbe_mods_start_scan(Mods_Action action, std::function<bool(uint64 id)> want_hash)
+{
+    const std::string settings_dir = Local_Storage::get_game_settings_path();
+    const uint32 appid = settings->get_local_game_id().AppID();
+    const std::string import_dir = local_storage->get_current_save_directory() + "imports" + PATH_SEPARATOR;
+    const std::string game_dir = get_full_program_path();
+    gbe_mods_start(action, [=](Job &job) {
+        job.sources = find_sources(steam_workshop_dirs(appid, game_dir), import_dir, appid);
+        return scan(settings_dir, job, want_hash);
+    });
+}
+
+void Steam_Overlay::gbe_mods_offer()
+{
+    std::vector<Mod> mods{};
+    for (const auto &m : gbe_mods_list) if (gbe_mods_send.count(m.id)) mods.push_back(m);
+    get_steam_client()->steam_friends->mod_share->offer(gbe_mods_send_to, mods);
+    gbe_mods_send_to = 0;
+}
+
 // steam callback thread, global_mutex is held
 void Steam_Overlay::gbe_mods_check_offers()
 {
@@ -221,22 +255,28 @@ void Steam_Overlay::render_gbe_mods_tab()
 
     if (gbe_mods_job && gbe_mods_job->finished) {
         auto job = std::move(gbe_mods_job);
+        const bool listing = gbe_mods_action == Mods_Action::Scan || gbe_mods_action == Mods_Action::Hash;
+        // a cancelled hash calculation still has a usable list
+        if (listing && (job->ok || job->mods.size())) {
+            gbe_mods_list = std::move(job->mods);
+            gbe_mods_sources = std::move(job->sources);
+            std::set<uint64> ids{};
+            for (const auto &m : gbe_mods_list) if (gbe_mods_selected.count(m.id)) ids.insert(m.id);
+            gbe_mods_selected = std::move(ids);
+            std::set<std::string> dirs{};
+            for (const auto &s : gbe_mods_sources) if (gbe_mods_sources_selected.count(s.dir)) dirs.insert(s.dir);
+            gbe_mods_sources_selected = std::move(dirs);
+        }
+        if (listing) gbe_mods_scanned = true;
+
         if (!job->ok) {
-            gbe_set_status(job->error, true);
-            gbe_mods_rescan = gbe_mods_rescan || gbe_mods_action != Mods_Action::Scan; // some mods may be done already
+            if (!job->cancel) gbe_set_status(job->error, true);
+            gbe_mods_rescan = gbe_mods_rescan || !listing; // some mods may be done already
+            gbe_mods_send_to = 0;
         } else {
             switch (gbe_mods_action) {
-            case Mods_Action::Scan: {
-                gbe_mods_list = std::move(job->mods);
-                gbe_mods_sources = std::move(job->sources);
-                std::set<uint64> ids{};
-                for (const auto &m : gbe_mods_list) if (gbe_mods_selected.count(m.id)) ids.insert(m.id);
-                gbe_mods_selected = std::move(ids);
-                std::set<std::string> dirs{};
-                for (const auto &s : gbe_mods_sources) if (gbe_mods_sources_selected.count(s.dir)) dirs.insert(s.dir);
-                gbe_mods_sources_selected = std::move(dirs);
-            }
-            break;
+            case Mods_Action::Scan: break;
+            case Mods_Action::Hash: if (gbe_mods_send_to) gbe_mods_offer(); break;
             case Mods_Action::Import:
                 gbe_set_status(format(MT(MT_DoneImport), job->count), false);
                 gbe_mods_sources_selected.clear();
@@ -248,7 +288,7 @@ void Steam_Overlay::render_gbe_mods_tab()
                 gbe_open_folder(job->path);
             break;
             }
-            if (gbe_mods_action != Mods_Action::Scan && gbe_mods_action != Mods_Action::Export) {
+            if (!listing && gbe_mods_action != Mods_Action::Export) {
                 gbe_restart_needed = true;
                 gbe_mods_rescan = true;
             }
@@ -270,27 +310,33 @@ void Steam_Overlay::render_gbe_mods_tab()
 
     if (gbe_mods_rescan && !gbe_mods_job) {
         gbe_mods_rescan = false;
-        const uint32 appid = settings->get_local_game_id().AppID();
-        const std::string import_dir = local_storage->get_current_save_directory() + "imports" + PATH_SEPARATOR;
-        const std::string game_dir = get_full_program_path();
-        gbe_mods_start(Mods_Action::Scan, [=](Job &job) {
-            job.sources = find_sources(steam_workshop_dirs(appid, game_dir), import_dir, appid);
-            return scan(settings_dir, job);
-        });
+        gbe_mods_start_scan(Mods_Action::Scan, [](uint64) { return false; });
+    } else if (gbe_mods_hash_all && !gbe_mods_job) {
+        gbe_mods_hash_all = false;
+        gbe_mods_start_scan(Mods_Action::Hash, [](uint64) { return true; });
     }
     if (gbe_mods_job) {
         ImGui::SameLine();
         if (ImGui::Button(MT(MT_Cancel))) gbe_mods_job->cancel = true;
         ImGui::SameLine();
-        if (gbe_mods_action == Mods_Action::Details || gbe_mods_action == Mods_Action::Create) ImGui::TextUnformatted(MT(MT_Working));
-        else progress(gbe_mods_job->done, gbe_mods_job->total);
+        int label = MT_Working;
+        if (gbe_mods_action == Mods_Action::Hash) label = MT_Hashing;
+        else if (gbe_mods_action == Mods_Action::Import) label = MT_Importing;
+        else if (gbe_mods_action == Mods_Action::Export) label = MT_Exporting;
+        ImGui::TextUnformatted(MT(label));
+        if (label != MT_Working) {
+            ImGui::SameLine();
+            progress(gbe_mods_job->done, gbe_mods_job->total);
+        }
     }
 
     if (ImGui::BeginChild("##gbemods")) {
         render_gbe_mods_transfers();
-        render_gbe_mods_own();
-        render_gbe_mods_import();
-        render_gbe_mods_compare();
+        if (gbe_mods_scanned) {
+            render_gbe_mods_own();
+            render_gbe_mods_import();
+            render_gbe_mods_compare();
+        }
     }
     ImGui::EndChild();
 }
@@ -383,6 +429,12 @@ void Steam_Overlay::render_gbe_mods_own()
     }
     ImGui::SetItemTooltip("%s", MT(MT_DetailsTip));
     ImGui::EndDisabled();
+    const bool hash_missing = std::any_of(gbe_mods_list.begin(), gbe_mods_list.end(), [](const Mod &m) { return m.hash.empty(); });
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!hash_missing || gbe_mods_job);
+    if (ImGui::Button(MT(MT_CalcHashes))) gbe_mods_hash_all = true;
+    ImGui::SetItemTooltip("%s", MT(MT_CalcHashesTip));
+    ImGui::EndDisabled();
 
     if (!ImGui::BeginTable("##ownmods", 7, table_flags, table_size(gbe_mods_list.size()))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
@@ -415,8 +467,12 @@ void Steam_Overlay::render_gbe_mods_own()
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(size_text(m.size).c_str());
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(m.hash.substr(0, 8).c_str());
-            ImGui::SetItemTooltip("SHA-256: %s", m.hash.c_str());
+            if (m.hash.size()) {
+                ImGui::TextUnformatted(m.hash.substr(0, 8).c_str());
+                ImGui::SetItemTooltip("SHA-256: %s", m.hash.c_str());
+            } else {
+                ImGui::TextColored(color_dim, "-");
+            }
             ImGui::TableNextColumn();
             if (!m.listed) {
                 ImGui::TextColored(color_warn, "%s", MT(MT_NotListed));
@@ -560,13 +616,19 @@ void Steam_Overlay::render_gbe_mods_compare()
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Button(MT(MT_Compare))) share->request_list(gbe_mods_friend);
+    int unhashed = 0;
+    for (const auto &m : gbe_mods_list) unhashed += m.hash.empty() ? 1 : 0;
+    if (ImGui::Button(MT(MT_Compare))) {
+        share->request_list(gbe_mods_friend);
+        gbe_mods_hash_all = unhashed > 0;
+    }
     ImGui::SameLine();
-    ImGui::BeginDisabled(gbe_mods_selected.empty());
+    ImGui::BeginDisabled(gbe_mods_selected.empty() || gbe_mods_job);
     if (ImGui::Button((format(MT(MT_Send), (int)gbe_mods_selected.size()) + "###modsend").c_str())) {
-        std::vector<Mod> mods{};
-        for (const auto &m : gbe_mods_list) if (gbe_mods_selected.count(m.id)) mods.push_back(m);
-        share->offer(gbe_mods_friend, mods);
+        // offered once the hashes of these mods are known, at once when they already are
+        gbe_mods_send_to = gbe_mods_friend;
+        gbe_mods_send = gbe_mods_selected;
+        gbe_mods_start_scan(Mods_Action::Hash, [ids = gbe_mods_send](uint64 id) { return ids.count(id) > 0; });
     }
     ImGui::SetItemTooltip("%s", MT(MT_SendTip));
     ImGui::EndDisabled();
@@ -590,11 +652,13 @@ void Steam_Overlay::render_gbe_mods_compare()
     auto state = [](const Row &r) {
         if (!r.theirs) return MT_OnlyMine;
         if (!r.mine) return MT_OnlyTheirs;
+        if (r.mine->hash.empty()) return MT_NoHash;
         return r.mine->hash == r.theirs->hash ? MT_Same : MT_Different;
     };
     std::map<int, int> count{};
     for (const auto &r : rows) ++count[state(r.second)];
     ImGui::Text(MT(MT_CompareResult), count[MT_Same], count[MT_Different], count[MT_OnlyMine], count[MT_OnlyTheirs], name.c_str());
+    if (count[MT_NoHash]) ImGui::TextColored(color_warn, MT(MT_HashMissing), count[MT_NoHash]);
     if (rows.empty()) return;
 
     if (ImGui::Button(MT(MT_SelectForFriend))) {
@@ -619,7 +683,7 @@ void Steam_Overlay::render_gbe_mods_compare()
         ImGui::TextUnformatted((r.second.mine ? r.second.mine : r.second.theirs)->title.c_str());
         for (const Mod *m : { r.second.mine, r.second.theirs }) {
             ImGui::TableNextColumn();
-            if (!m) continue;
+            if (!m || m->hash.empty()) continue;
             ImGui::TextUnformatted(m->hash.substr(0, 8).c_str());
             ImGui::SetItemTooltip("SHA-256: %s\n%u, %s", m->hash.c_str(), m->file_count, size_text(m->size).c_str());
         }

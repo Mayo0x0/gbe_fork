@@ -69,7 +69,7 @@ public:
     void request_list(uint64 friend_id);
     // the list is only copied when its revision differs from view.revision
     void get_list(List_View &view) const;
-    // mods must come from scan(), they need their files and hashes
+    // mods must come from scan(), mods without a hash are left out
     void offer(uint64 friend_id, const std::vector<Mod> &mods);
     void accept(uint64 friend_id);
     // declines, cancels or removes a finished entry
@@ -152,6 +152,7 @@ private:
     void send_end(uint64 to, uint64 offer_id, const std::string &error);
     void close_files(Incoming &in);
     void fail(uint64 from, Incoming &in, const std::string &error, bool tell);
+    bool install(Incoming &in, std::string &error);
     void request_manifest(uint64 from, Incoming &in, Clock::time_point now);
     void request_chunk(uint64 from, const Incoming &in, const Chunk &chunk);
     void request_more(uint64 from, Incoming &in);

@@ -200,10 +200,14 @@ class Steam_Overlay
     std::set<uint32> gbe_dlc_selected{};
 
     // "Workshop mods" tab, steam_overlay_mods.cpp
-    enum class Mods_Action : uint8 { Scan, Import, Export, Details, Create };
+    enum class Mods_Action : uint8 { Scan, Hash, Import, Export, Details, Create };
     std::shared_ptr<gbe_mods::Job> gbe_mods_job{};
     Mods_Action gbe_mods_action = Mods_Action::Scan;
-    bool gbe_mods_rescan = true;
+    bool gbe_mods_rescan = true;   // list the folders, without reading the files
+    bool gbe_mods_scanned = false;
+    bool gbe_mods_hash_all = false; // calculate all missing hashes once no other job runs
+    uint64 gbe_mods_send_to{};      // friend who gets the mods once their hashes are known
+    std::set<uint64> gbe_mods_send{};
     std::vector<gbe_mods::Mod> gbe_mods_list{};
     std::set<uint64> gbe_mods_selected{};
     std::vector<gbe_mods::Source> gbe_mods_sources{};
@@ -488,6 +492,8 @@ class Steam_Overlay
     const char *gbe_mods_tab_name() const;
     void gbe_mods_start(Mods_Action action, std::function<bool(gbe_mods::Job &)> work);
     void gbe_mods_check_offers(); // steam callback thread
+    void gbe_mods_start_scan(Mods_Action action, std::function<bool(uint64 id)> want_hash);
+    void gbe_mods_offer();
     void render_gbe_mods_tab();
     void render_gbe_mods_transfers();
     void render_gbe_mods_own();
