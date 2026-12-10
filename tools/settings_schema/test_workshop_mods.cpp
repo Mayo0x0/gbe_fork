@@ -29,7 +29,7 @@ static nlohmann::json load(const fs::path &p) { return nlohmann::json::parse(slu
 static std::vector<Mod> scanned(const std::string &dir)
 {
     Job job{};
-    CHECK(scan(dir, job));
+    CHECK(scan(dir, job, [](uint64) { return true; }));
     return job.mods;
 }
 
@@ -50,6 +50,43 @@ static void test_helpers()
     Sha256 sha{};
     sha.update("abc", 3);
     CHECK(sha.hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+static void test_hashes(const fs::path &root)
+{
+    const std::string dir = root.u8string() + "/";
+    auto none = [](uint64) { return false; };
+    auto all = [](uint64) { return true; };
+    put(root / "mods/1/a.txt", "aaa");
+    put(root / "mods/2/b.txt", "bbbb");
+
+    Job quick{}; // lists everything, reads nothing
+    CHECK(scan(dir, quick, none) && quick.mods.size() == 2 && !quick.done && !quick.total && quick.mods[0].hash.empty());
+    Job one{};
+    CHECK(scan(dir, one, [](uint64 id) { return id == 2; }) && one.done == 4 && one.mods[0].hash.empty() && one.mods[1].hash.size());
+    Job rest{};
+    CHECK(scan(dir, rest, all) && rest.done == 3 && rest.total == 3);
+    Job known{}; // now known without reading
+    CHECK(scan(dir, known, none) && !known.done && known.mods[0].hash == rest.mods[0].hash && known.mods[1].hash == one.mods[1].hash);
+
+    // same size, new content
+    put(root / "mods/1/a.txt", "xxx");
+    fs::last_write_time(root / "mods/1/a.txt", fs::last_write_time(root / "mods/2/b.txt") + std::chrono::seconds(5));
+    Job changed{};
+    CHECK(scan(dir, changed, none) && changed.mods[0].hash.empty() && changed.mods[1].hash.size());
+
+    // another path to the same folder starts without anything in memory, like a new game start
+    const std::string again = (root / ".").u8string() + "/";
+    Job restart{};
+    CHECK(scan(again, restart, none) && restart.mods[0].hash.empty() && restart.mods[1].hash == one.mods[1].hash);
+
+    Job cancelled{};
+    cancelled.cancel = true;
+    CHECK(!scan(dir, cancelled, all) && cancelled.mods.size() == 2 && cancelled.mods[1].hash.size());
+
+    put(root / "mods_hashes.json", "{ broken");
+    Job broken{};
+    CHECK(scan((root / "." / ".").u8string() + "/", broken, all) && broken.done == 7);
 }
 
 static void test_files(const fs::path &root)
@@ -73,6 +110,8 @@ static void test_files(const fs::path &root)
     CHECK(sources.size() == 1 && sources[0].id == 22 && sources[0].from_steam);
     Job imp{};
     CHECK(import_mods(sources, dir, imp) && imp.count == 1 && imp.done == imp.total);
+    Job after{}; // hashed while copying, not read again
+    CHECK(scan(dir, after, [](uint64) { return false; }) && after.mods[1].id == 22 && after.mods[1].hash.size());
     auto j = load(s / "mods.json");
     CHECK(j.size() == 2 && j["11"]["primary_filename"] == "main.lua" && j["22"]["primary_filename"] == "info.txt" && j["22"]["total_files_sizes"] == 3000002);
     CHECK(!fs::exists(s / "mods_incoming"));
@@ -225,7 +264,9 @@ static void test_share(const fs::path &root)
     net.pump(now);
     CHECK(view(sb, true).state == Share::State::Done && view(sa, false).state == Share::State::Done);
     CHECK(view(sb, true).done == view(sb, true).total && net.max_queue <= 10);
-    auto theirs = scanned(db);
+    Job received{};
+    CHECK(scan(db, received, [](uint64) { return true; }) && !received.done); // hashed while receiving
+    auto theirs = received.mods;
     CHECK(theirs.size() == 3);
     for (size_t i = 0; i < 3; ++i) CHECK(theirs[i].hash == mine[i].hash && theirs[i].listed);
     CHECK(slurp(b / "mods/1/big.bin") == big && slurp(b / "mod_images/1/p.jpg") == "jpg" && !fs::exists(b / "mods_incoming"));
@@ -333,6 +374,7 @@ int main(int argc, char **argv)
     fs::create_directories(root);
 
     test_helpers();
+    test_hashes(root / "hashes");
     test_files(root / "files");
     test_share(root / "share");
 

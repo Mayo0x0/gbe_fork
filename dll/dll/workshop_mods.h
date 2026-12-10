@@ -22,6 +22,7 @@
 //   mods.json           only mods listed here are loaded once the file exists
 //   mods_incoming/<id>/ a mod is completed here first, then moved into place
 //   mods_backup/<date>/ what an import replaced
+//   mods_hashes.json    known file hashes, so that only new and changed files are read again
 
 #ifndef __INCLUDED_WORKSHOP_MODS_H__
 #define __INCLUDED_WORKSHOP_MODS_H__
@@ -42,7 +43,7 @@ struct Mod {
     std::string title{};
     uint64 size = 0;                  // mod files only
     uint32 file_count = 0;
-    std::string hash{};               // over path, size and sha256 of all mod files
+    std::string hash{};               // over path, size and sha256 of all mod files, empty: not calculated yet
     bool listed = true;               // false: mods.json exists without this mod, the emu doesn't load it
     std::vector<File_Entry> files{};
     std::vector<File_Entry> images{}; // mod_images/<id>/, not part of the hash
@@ -99,8 +100,11 @@ nlohmann::json clean_entry(const nlohmann::json &entry);
 std::string mod_hash(const std::vector<File_Entry> &files);
 std::string time_stamp();
 
-// all mods in steam_settings/mods with hashes, unchanged files are only hashed once per game start
-bool scan(const std::string &settings_dir, Job &job);
+// All mods in steam_settings/mods. Known hashes are always filled in, missing ones are only calculated for mods
+// that want_hash accepts (reads the whole files). Hashes calculated before a cancel are kept.
+bool scan(const std::string &settings_dir, Job &job, const std::function<bool(uint64 id)> &want_hash);
+// stores the hashes of files that were just written, paths as in Mod::files and Mod::images
+void remember_hashes(const std::string &settings_dir, uint64 id, const std::vector<File_Entry> &files, const std::vector<File_Entry> &images);
 
 // creates mods/ and mod_images/, with an id also mods/<id>/ and mod_images/<id>/ and the mods.json entry
 bool create_structure(const std::string &settings_dir, uint64 id, std::string &error);
