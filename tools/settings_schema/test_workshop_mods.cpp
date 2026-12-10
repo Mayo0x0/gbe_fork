@@ -101,7 +101,7 @@ static void test_files(const fs::path &root)
 
     CHECK(create_structure(dir, 0, error) && fs::is_directory(s / "mods") && fs::is_directory(s / "mod_images") && !fs::exists(s / "mods.json"));
 
-    // a mod that the emu found without mods.json stays listed once the file is created
+    // a mod that the emu found without mods.json stays enabled once the file is created
     put(s / "mods/11/main.lua", "eleven");
     put(steam / "22/info.txt", "v1");
     put(steam / "22/data/big.bin", std::string(3000000, 'x'));
@@ -117,7 +117,7 @@ static void test_files(const fs::path &root)
     CHECK(!fs::exists(s / "mods_incoming"));
 
     auto mods = scanned(dir);
-    CHECK(mods.size() == 2 && mods[1].id == 22 && mods[1].file_count == 2 && mods[1].size == 3000002 && mods[1].listed);
+    CHECK(mods.size() == 2 && mods[1].id == 22 && mods[1].file_count == 2 && mods[1].size == 3000002 && mods[1].enabled);
     const std::string hash_v1 = mods[1].hash;
 
     // replaced: old files in the backup, hand-made fields stay, fields about the old files go
@@ -183,6 +183,41 @@ static void test_files(const fs::path &root)
     CHECK(j["11"]["primary_filename"] == "main.lua" && j["22"]["title"] == "22" && !j.contains("33"));
 
     CHECK(create_structure(dir, 44, error) && fs::is_directory(s / "mods/44") && load(s / "mods.json")["44"]["title"] == "44");
+
+    // disable keeps the files and the entry, enable brings the same entry back
+    CHECK(set_enabled(dir, { 11, 99 }, false, error));
+    CHECK(!load(s / "mods.json").contains("11") && load(s / "mods_disabled.json")["11"]["title"] == "Eleven" && fs::exists(s / "mods/11/main.lua"));
+    auto now = scanned(dir);
+    CHECK(now[0].id == 11 && !now[0].enabled && now[0].title == "Eleven" && now[1].enabled);
+    CHECK(set_enabled(dir, { 11 }, false, error) && load(s / "mods_disabled.json")["11"]["title"] == "Eleven"); // twice
+    CHECK(set_enabled(dir, { 11 }, true, error));
+    CHECK(load(s / "mods.json")["11"]["tags"] == "A,B" && !fs::exists(s / "mods_disabled.json") && scanned(dir)[0].enabled);
+
+    // a new version of a disabled mod is enabled
+    CHECK(set_enabled(dir, { 22 }, false, error));
+    Job reimport{};
+    const bool reimported = import_mods(find_sources({ steam.u8string() }, {}, 10), dir, reimport);
+    if (!reimported) std::cerr << reimport.error << "\n";
+    CHECK(reimported);
+    CHECK(load(s / "mods.json").contains("22") && !fs::exists(s / "mods_disabled.json"));
+
+    // delete moves the folders away
+    CHECK(set_enabled(dir, { 44 }, false, error));
+    fs::remove_all(s / "mods_backup");
+    CHECK(delete_mods(dir, { 22, 44 }, error));
+    j = load(s / "mods.json");
+    CHECK(!j.contains("22") && !j.contains("44") && j.contains("11") && !fs::exists(s / "mods/22") && !fs::exists(s / "mod_images/22"));
+    const fs::path deleted = fs::directory_iterator(s / "mods_backup")->path();
+    CHECK(slurp(deleted / "mods/22/info.txt") == "v2!" && fs::exists(deleted / "mod_images/22/p.png") && !fs::exists(s / "mods_disabled.json"));
+    CHECK(scanned(dir).size() == 1);
+
+    // without mods.json the emu finds every folder, deleting doesn't create the file
+    const std::string plain = (root / "plain").u8string() + "/";
+    put(root / "plain/mods/5/a", "a");
+    put(root / "plain/mods/6/b", "b");
+    CHECK(delete_mods(plain, { 5 }, error) && !fs::exists(root / "plain/mods.json") && !fs::exists(root / "plain/mods/5"));
+    // disabling has to create it, with the other mods in it
+    CHECK(set_enabled(plain, { 6 }, false, error) && load(root / "plain/mods.json").empty() && !scanned(plain)[0].enabled);
 }
 
 // two players connected by queues
@@ -250,6 +285,7 @@ static void test_share(const fs::path &root)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     auto mine = scanned(da);
+    CHECK(list.mods.size() == 3 && list.mods[0].enabled);
     CHECK(!list.waiting && list.error.empty() && list.mods.size() == 3 && list.mods[0].title == "One" && list.mods[0].hash == mine[0].hash);
 
     // nothing moves before the friend accepts
@@ -268,7 +304,7 @@ static void test_share(const fs::path &root)
     CHECK(scan(db, received, [](uint64) { return true; }) && !received.done); // hashed while receiving
     auto theirs = received.mods;
     CHECK(theirs.size() == 3);
-    for (size_t i = 0; i < 3; ++i) CHECK(theirs[i].hash == mine[i].hash && theirs[i].listed);
+    for (size_t i = 0; i < 3; ++i) CHECK(theirs[i].hash == mine[i].hash && theirs[i].enabled);
     CHECK(slurp(b / "mods/1/big.bin") == big && slurp(b / "mod_images/1/p.jpg") == "jpg" && !fs::exists(b / "mods_incoming"));
     CHECK(load(b / "mods.json")["1"]["title"] == "One" && !load(b / "mods.json")["1"].contains("path"));
     CHECK(slurp(fs::directory_iterator(b / "mods_backup")->path() / "mods/2/x.txt") == "old");

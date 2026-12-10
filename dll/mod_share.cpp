@@ -54,7 +54,7 @@ static uint64 transfer_size(const Mod &m)
 
 static nlohmann::json mod_summary(const Mod &m, uint64 size)
 {
-    return { { "id", m.id }, { "title", m.title }, { "hash", m.hash }, { "size", size }, { "files", m.file_count } };
+    return { { "id", m.id }, { "title", m.title }, { "hash", m.hash }, { "size", size }, { "files", m.file_count }, { "enabled", m.enabled } };
 }
 
 // list of mod_summary() from the network, files/entry stay empty
@@ -74,6 +74,7 @@ static bool parse_summaries(const std::string &bytes, std::vector<Mod> &mods)
             m.hash = e.value("hash", std::string());
             m.size = e.value("size", (uint64)0);
             m.file_count = e.value("files", 0u);
+            m.enabled = e.value("enabled", true); // missing in older versions
             if (!m.id || !is_sha256(m.hash) || !seen.insert(m.id).second) return false;
             mods.push_back(std::move(m));
         } catch (...) { // wrong type

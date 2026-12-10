@@ -20,6 +20,7 @@
 // Layout below steam_settings/ (dir arguments end with a path separator):
 //   mods/<id>/          mod files             mod_images/<id>/  preview image
 //   mods.json           only mods listed here are loaded once the file exists
+//   mods_disabled.json  mods.json entries of disabled mods, their files stay in mods/<id>/
 //   mods_incoming/<id>/ a mod is completed here first, then moved into place
 //   mods_backup/<date>/ what an import replaced
 //   mods_hashes.json    known file hashes, so that only new and changed files are read again
@@ -44,7 +45,7 @@ struct Mod {
     uint64 size = 0;                  // mod files only
     uint32 file_count = 0;
     std::string hash{};               // over path, size and sha256 of all mod files, empty: not calculated yet
-    bool listed = true;               // false: mods.json exists without this mod, the emu doesn't load it
+    bool enabled = true;              // false: mods.json exists without this mod, the emu doesn't load it
     std::vector<File_Entry> files{};
     std::vector<File_Entry> images{}; // mod_images/<id>/, not part of the hash
     nlohmann::json entry = nlohmann::json::object(); // cleaned mods.json entry
@@ -128,6 +129,11 @@ bool update_details(const std::vector<uint64> &ids, uint32 appid, const std::str
 
 // false with an error when the drive of dir has less than needed bytes left
 bool enough_space(const std::string &dir, uint64 needed, std::string &error);
+
+// disabling takes the mod out of mods.json (its entry is kept in mods_disabled.json), the files stay
+bool set_enabled(const std::string &settings_dir, const std::vector<uint64> &ids, bool enabled, std::string &error);
+// moves the mods and their images into mods_backup/<date>/ and takes them out of mods.json
+bool delete_mods(const std::string &settings_dir, const std::vector<uint64> &ids, std::string &error);
 
 // moves mods_incoming/<id>/mod and .../image into place and updates mods.json, the previous version is backed up
 std::string staging_dir(const std::string &settings_dir, uint64 id);

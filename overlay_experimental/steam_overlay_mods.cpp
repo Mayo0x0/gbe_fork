@@ -27,8 +27,17 @@ enum MT_Text : int {
     MT_ColHash,
     MT_ColSource,
     MT_ColState,
-    MT_NotListed,
-    MT_NotListedTip,
+    MT_Enabled,
+    MT_Disabled,
+    MT_DisabledTip,
+    MT_Enable,
+    MT_Disable,
+    MT_Delete,
+    MT_DeleteConfirm,
+    MT_Yes,
+    MT_DoneEnable,
+    MT_DoneDisable,
+    MT_DoneDelete,
     MT_SelectAll,
     MT_SelectNone,
     MT_Export,
@@ -103,8 +112,17 @@ const MT_Pair mt_texts[MT_Count] = {
     { "Hash", "Hash" },
     { "Source", "Quelle" },
     { "State", "Status" },
-    { "not in mods.json", "fehlt in mods.json" },
-    { "The emu doesn't load this mod. \"Get details from Steam\" or importing it again adds it.", "Der Emu lädt diesen Mod nicht. \"Details von Steam holen\" oder ein erneuter Import trägt ihn ein." },
+    { "enabled", "aktiv" },
+    { "disabled", "deaktiviert" },
+    { "The game doesn't get this mod. The files stay, \"Enable\" brings it back.", "Das Spiel bekommt diesen Mod nicht. Die Dateien bleiben, \"Aktivieren\" holt ihn zurück." },
+    { "Enable (%d)", "Aktivieren (%d)" },
+    { "Disable (%d)", "Deaktivieren (%d)" },
+    { "Delete (%d)", "Löschen (%d)" },
+    { "Delete %d mods? They are moved into %smods_backup\\ and can be restored from there by hand.", "%d Mods löschen? Sie werden nach %smods_backup\\ verschoben und lassen sich von dort von Hand zurückholen." },
+    { "Delete", "Löschen" },
+    { "%d mods enabled", "%d Mods aktiviert" },
+    { "%d mods disabled", "%d Mods deaktiviert" },
+    { "%d mods deleted, moved into mods_backup", "%d Mods gelöscht, nach mods_backup verschoben" },
     { "Select all", "Alle auswählen" },
     { "Select none", "Keine auswählen" },
     { "Export (%d)", "Exportieren (%d)" },
@@ -436,6 +454,36 @@ void Steam_Overlay::render_gbe_mods_own()
     ImGui::SetItemTooltip("%s", MT(MT_CalcHashesTip));
     ImGui::EndDisabled();
 
+    // a running job may read these files, so wait for it
+    ImGui::BeginDisabled(ids.empty() || gbe_mods_job);
+    auto done = [&](bool ok, const std::string &error, int text) {
+        if (ok) gbe_set_status(format(MT(text), (int)ids.size()), false);
+        else gbe_set_status(error, true);
+        gbe_mods_rescan = true;
+        gbe_restart_needed = true;
+    };
+    for (bool enable : { true, false }) {
+        if (ImGui::Button((format(MT(enable ? MT_Enable : MT_Disable), (int)ids.size()) + (enable ? "###modon" : "###modoff")).c_str())) {
+            std::string error{};
+            done(set_enabled(settings_dir, ids, enable, error), error, enable ? MT_DoneEnable : MT_DoneDisable);
+        }
+        ImGui::SameLine();
+    }
+    if (ImGui::Button((format(MT(MT_Delete), (int)ids.size()) + "###moddelete").c_str())) ImGui::OpenPopup("##moddelete");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopup("##moddelete")) {
+        ImGui::TextUnformatted(format(MT(MT_DeleteConfirm), (int)ids.size(), settings_dir.c_str()).c_str());
+        if (ImGui::Button(MT(MT_Yes))) {
+            std::string error{};
+            done(delete_mods(settings_dir, ids, error), error, MT_DoneDelete);
+            gbe_mods_selected.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(MT(MT_Cancel))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
     if (!ImGui::BeginTable("##ownmods", 7, table_flags, table_size(gbe_mods_list.size()))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
@@ -474,9 +522,11 @@ void Steam_Overlay::render_gbe_mods_own()
                 ImGui::TextColored(color_dim, "-");
             }
             ImGui::TableNextColumn();
-            if (!m.listed) {
-                ImGui::TextColored(color_warn, "%s", MT(MT_NotListed));
-                ImGui::SetItemTooltip("%s", MT(MT_NotListedTip));
+            if (m.enabled) {
+                ImGui::TextColored(color_ok, "%s", MT(MT_Enabled));
+            } else {
+                ImGui::TextColored(color_dim, "%s", MT(MT_Disabled));
+                ImGui::SetItemTooltip("%s", MT(MT_DisabledTip));
             }
         }
     }
@@ -684,6 +734,10 @@ void Steam_Overlay::render_gbe_mods_compare()
         for (const Mod *m : { r.second.mine, r.second.theirs }) {
             ImGui::TableNextColumn();
             if (!m || m->hash.empty()) continue;
+            if (!m->enabled) {
+                ImGui::TextColored(color_dim, "(%s)", MT(MT_Disabled));
+                ImGui::SameLine();
+            }
             ImGui::TextUnformatted(m->hash.substr(0, 8).c_str());
             ImGui::SetItemTooltip("SHA-256: %s\n%u, %s", m->hash.c_str(), m->file_count, size_text(m->size).c_str());
         }
