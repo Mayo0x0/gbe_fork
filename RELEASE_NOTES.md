@@ -4,6 +4,19 @@ Based on `dev` of [Detanup01/gbe_fork](https://github.com/Detanup01/gbe_fork) (s
 
 This release adds **NAT hole punching with a relay server fallback** to the emulator. Players can connect over the internet without anyone forwarding ports on their router or using a VPN – the same approach Steam itself uses (direct connection when possible, otherwise through a relay).
 
+## Changes since `release-2026_12_10-combined`
+
+**Relay protocol 2, not compatible with older versions:** all players and the relay server need this release. An older emulator is told "update GBE (relay protocol 2)" by the new relay; with an older relay, a new emulator stays at "connecting...".
+
+- **End-to-end encryption between the players:** with a shared key everything the players send each other over the internet is encrypted and authenticated (ChaCha20-Poly1305), direct and through the relay. The relay only forwards it and can neither read nor change it, nobody without the key can inject anything, replayed packets are dropped. The hole punching packets are sealed too, so nobody can redirect a player's direct traffic.
+  - The key is the new `relay_room_key` in `configs.main.ini`. Only the players know it, it is never sent anywhere.
+  - Without `relay_room_key` the `relay_password` is the key. That protects against everyone on the way, but not against whoever runs the relay.
+  - Both empty: not encrypted, as before. Players with a different key (or none) don't hear each other.
+  - The relay status in the overlay's user info says "end-to-end encrypted" or "not encrypted".
+- **The relay password is no longer sent:** the emulator proves to the relay that it knows `relay_password` (HMAC over the relay's cookie).
+
+Tested: self-check with two clients over a simulated network, direct and through the relay (no plaintext on the wire, changed, replayed and forged packets dropped, other or missing key gets nothing through), and the relay server's password check and its answer to an old emulator over UDP. Not tested in a game or between two PCs yet, the relay server only on Windows.
+
 ## Changes since `release-2026_12_08-combined`
 
 Two new tabs in the `GBE settings` window of the overlay (experimental build). Both players need this version to compare or send mods.
