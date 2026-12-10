@@ -203,6 +203,7 @@ class Steam_Overlay
     bool gbe_mods_hash_all = false; // calculate all missing hashes once no other job runs
     uint64 gbe_mods_send_to{};      // friend who gets the mods once their hashes are known
     std::set<uint64> gbe_mods_send{};
+    bool gbe_mods_answer = false;   // the mods answer the friend's request
     std::vector<gbe_mods::Mod> gbe_mods_list{};
     std::set<uint64> gbe_mods_selected{};
     std::vector<gbe_mods::Source> gbe_mods_sources{};
@@ -490,6 +491,7 @@ class Steam_Overlay
     void gbe_mods_offer();
     void render_gbe_mods_tab();
     void render_gbe_mods_transfers();
+    void render_gbe_mods_requests();
     void render_gbe_mods_own();
     void render_gbe_mods_import();
     void render_gbe_mods_compare();

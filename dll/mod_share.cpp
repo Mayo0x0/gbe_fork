@@ -157,8 +157,13 @@ void Share::get_list(List_View &view) const
 
 void Share::offer(uint64 friend_id, const std::vector<Mod> &mods)
 {
-    if (mods.empty() || mods.size() > MAX_OFFERED_MODS) return;
     std::lock_guard lock(mutex);
+    offer_locked(friend_id, mods, 0);
+}
+
+void Share::offer_locked(uint64 friend_id, const std::vector<Mod> &mods, uint64 answer_to)
+{
+    if (mods.empty() || mods.size() > MAX_OFFERED_MODS) return;
     auto &out = outgoing[friend_id];
     if (out.state == State::Running) return; // one at a time per friend
     out = Outgoing{};
@@ -176,6 +181,7 @@ void Share::offer(uint64 friend_id, const std::vector<Mod> &mods)
     }
     auto msg = make(Mod_Sync::OFFER, out.offer_id);
     msg.set_json(to_bytes(j));
+    msg.set_answer_to(answer_to);
     outbox.emplace_back(friend_id, std::move(msg));
 }
 
@@ -183,8 +189,11 @@ void Share::accept(uint64 friend_id)
 {
     std::lock_guard lock(mutex);
     auto it = incoming.find(friend_id);
-    if (it == incoming.end() || it->second.state != State::Waiting) return;
-    auto &in = it->second;
+    if (it != incoming.end() && it->second.state == State::Waiting) start_receiving(friend_id, it->second);
+}
+
+void Share::start_receiving(uint64 friend_id, Incoming &in)
+{
     if (!enough_space(settings_dir, in.total, in.error)) {
         in.state = State::Failed;
         outbox.emplace_back(friend_id, make(Mod_Sync::END, in.offer_id));
@@ -192,8 +201,69 @@ void Share::accept(uint64 friend_id)
         return;
     }
     in.state = State::Running;
-    in.stamp = time_stamp();
     in.last = Clock::time_point{}; // run() sends the first request
+}
+
+void Share::request_mods(uint64 friend_id, const std::vector<uint64> &ids)
+{
+    if (ids.empty() || ids.size() > MAX_OFFERED_MODS) return;
+    std::lock_guard lock(mutex);
+    auto old = my_requests.find(friend_id);
+    if (old != my_requests.end() && old->second.error.empty()) {
+        outbox.emplace_back(friend_id, make(Mod_Sync::END, old->second.id));
+        outbox.back().second.set_error("cancelled");
+    }
+    Request r{};
+    r.id = new_id();
+    r.mods = ids;
+    auto msg = make(Mod_Sync::MOD_REQUEST, r.id);
+    msg.set_json(to_bytes(ids));
+    outbox.emplace_back(friend_id, std::move(msg));
+    my_requests[friend_id] = std::move(r);
+}
+
+std::vector<Share::Request_View> Share::requests() const
+{
+    std::lock_guard lock(mutex);
+    std::vector<Request_View> out{};
+    for (bool theirs : { true, false }) {
+        for (const auto &r : theirs ? their_requests : my_requests) out.push_back(Request_View{ r.first, theirs, r.second.error, r.second.mods });
+    }
+    return out;
+}
+
+void Share::drop_request(uint64 friend_id, bool theirs, const std::string &reason)
+{
+    std::lock_guard lock(mutex);
+    auto &list = theirs ? their_requests : my_requests;
+    auto it = list.find(friend_id);
+    if (it == list.end()) return;
+    if (theirs || it->second.error.empty()) {
+        outbox.emplace_back(friend_id, make(Mod_Sync::END, it->second.id));
+        outbox.back().second.set_error(reason);
+    }
+    list.erase(it);
+}
+
+bool Share::answer_request(uint64 friend_id, const std::vector<Mod> &mods)
+{
+    std::lock_guard lock(mutex);
+    auto it = their_requests.find(friend_id);
+    if (it == their_requests.end()) return false;
+    const uint64 id = it->second.id;
+    their_requests.erase(it);
+    offer_locked(friend_id, mods, id);
+    if (!outgoing.count(friend_id)) { // nothing of it is here
+        outbox.emplace_back(friend_id, make(Mod_Sync::END, id));
+        outbox.back().second.set_error("not available");
+    }
+    return true;
+}
+
+std::vector<uint64> Share::take_new_requests()
+{
+    std::lock_guard lock(mutex);
+    return std::exchange(new_requests, {});
 }
 
 void Share::cancel(uint64 friend_id, bool is_incoming)
@@ -317,6 +387,7 @@ void Share::handle(uint64 from, const Mod_Sync &msg, Clock::time_point now)
     case Mod_Sync::DATA_REQUEST: on_data_request(from, msg, now); break;
     case Mod_Sync::DATA: on_data(from, msg, now); break;
     case Mod_Sync::END: on_end(from, msg); break;
+    case Mod_Sync::MOD_REQUEST: on_request(from, msg); break;
     default: break;
     }
 }
@@ -334,6 +405,9 @@ void Share::friend_gone(uint64 friend_id)
         out->second.state = State::Failed;
         out->second.error = "friend went offline";
     }
+    their_requests.erase(friend_id);
+    auto mine = my_requests.find(friend_id);
+    if (mine != my_requests.end() && mine->second.error.empty()) mine->second.error = "friend went offline";
     auto in = incoming.find(friend_id);
     if (in != incoming.end()) {
         if (in->second.state == State::Waiting) incoming.erase(in);
@@ -436,8 +510,34 @@ void Share::on_offer(uint64 from, const Mod_Sync &msg, Clock::time_point now)
         in.total += m.size;
         in.mods.push_back(Offered_Mod{ m.id, m.title, m.hash, m.size });
     }
-    incoming[from] = std::move(in);
-    if (std::find(new_offers.begin(), new_offers.end(), from) == new_offers.end()) new_offers.push_back(from);
+    // the answer to my request needs no second yes, as long as it only holds what I asked for
+    auto req = my_requests.find(from);
+    const bool requested = msg.answer_to() && req != my_requests.end() && req->second.id == msg.answer_to() && req->second.error.empty() &&
+        std::all_of(in.mods.begin(), in.mods.end(), [&req](const Offered_Mod &m) {
+            return std::find(req->second.mods.begin(), req->second.mods.end(), m.id) != req->second.mods.end();
+        });
+    auto &stored = incoming[from] = std::move(in);
+    if (requested) {
+        my_requests.erase(req);
+        start_receiving(from, stored);
+    } else if (std::find(new_offers.begin(), new_offers.end(), from) == new_offers.end()) {
+        new_offers.push_back(from);
+    }
+}
+
+void Share::on_request(uint64 from, const Mod_Sync &msg)
+{
+    if (!msg.request_id() || msg.json().size() > MAX_JSON_SIZE) return;
+    const auto j = nlohmann::json::parse(msg.json(), nullptr, false);
+    if (!j.is_array() || j.empty() || j.size() > MAX_OFFERED_MODS) return;
+    Request r{};
+    r.id = msg.request_id();
+    for (const auto &id : j) {
+        if (!id.is_number_unsigned() || !id.get<uint64>()) return;
+        if (std::find(r.mods.begin(), r.mods.end(), id.get<uint64>()) == r.mods.end()) r.mods.push_back(id.get<uint64>());
+    }
+    their_requests[from] = std::move(r);
+    if (std::find(new_requests.begin(), new_requests.end(), from) == new_requests.end()) new_requests.push_back(from);
 }
 
 void Share::close_files(Incoming &in)
@@ -464,7 +564,7 @@ void Share::fail(uint64 from, Incoming &in, const std::string &error, bool tell)
 bool Share::install(Incoming &in, std::string &error)
 {
     const uint64 id = in.mods[in.mod].id;
-    if (!install_staged(id, in.entry, settings_dir, in.stamp, error)) return false;
+    if (!install_staged(id, in.entry, settings_dir, error)) return false;
     std::vector<File_Entry> files{}, images{};
     for (auto f : in.files) {
         const bool image = f.path.compare(0, 6, "image/") == 0;
@@ -669,6 +769,10 @@ void Share::on_end(uint64 from, const Mod_Sync &msg)
         out->second.error = error;
         if (ok) out->second.done = out->second.total;
     }
+    auto mine = my_requests.find(from);
+    if (mine != my_requests.end() && mine->second.id == msg.request_id() && mine->second.error.empty()) mine->second.error = error.size() ? error : "declined";
+    auto theirs = their_requests.find(from);
+    if (theirs != their_requests.end() && theirs->second.id == msg.request_id()) their_requests.erase(theirs); // withdrawn
     auto in = incoming.find(from);
     if (in != incoming.end() && in->second.offer_id == msg.request_id()) {
         if (in->second.state == State::Waiting) incoming.erase(in); // withdrawn

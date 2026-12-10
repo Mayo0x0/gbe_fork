@@ -408,15 +408,6 @@ bool enough_space(const std::string &dir, uint64 needed, std::string &error)
     return false;
 }
 
-// path, or path_2, path_3, ... when it is taken (two actions in the same second share a backup folder)
-static fs::path free_path(const fs::path &path)
-{
-    std::error_code ec{};
-    fs::path out = path;
-    for (int i = 2; fs::exists(out, ec) && i < 1000; ++i) out = path.u8string() + "_" + std::to_string(i);
-    return out;
-}
-
 // ---------------------------------------------------------------- mods.json
 
 // missing file: ok with exists=false; a broken file is an error, it must not be overwritten
@@ -467,27 +458,13 @@ static void fill_entry(nlohmann::json &e, uint64 id, const std::string &settings
     }
 }
 
-// loads mods.json for a change and backs it up once per action; without the file, all folders are listed
+// loads mods.json for a change; without the file, all folders are listed
 // because the emu only loads the listed mods once the file exists
-static bool edit_mods_json(const std::string &settings_dir, const std::string &stamp, const std::set<uint64> &skip,
+static bool edit_mods_json(const std::string &settings_dir, const std::set<uint64> &skip,
     nlohmann::json &mods, bool &exists, std::string &error)
 {
-    const fs::path path = fs::u8path(settings_dir) / "mods.json";
-    if (!load_mods_json(path, mods, exists, error)) return false;
-
-    if (exists) {
-        // one backup per action, the first one holds the original
-        const fs::path backup = fs::u8path(settings_dir) / "mods_backup" / stamp / "mods.json";
-        std::error_code ec{};
-        fs::create_directories(backup.parent_path(), ec);
-        if (!fs::exists(backup, ec)) {
-            fs::copy_file(path, backup, ec);
-            if (ec) {
-                error = "can't write " + backup.u8string() + ": " + ec.message();
-                return false;
-            }
-        }
-    } else {
+    if (!load_mods_json(fs::u8path(settings_dir) / "mods.json", mods, exists, error)) return false;
+    if (!exists) {
         // the emu stops looking for mod folders once mods.json exists, so list the ones it found so far
         for (auto id : id_folders(fs::u8path(settings_dir) / "mods")) {
             if (!skip.count(id)) fill_entry(mods[std::to_string(id)], id, settings_dir);
@@ -522,13 +499,13 @@ static bool save_disabled(const std::string &settings_dir, const nlohmann::json 
 
 // merges the new fields into mods.json, everything else in the file stays. files_changed: the mods were replaced
 static bool update_mods_json(const std::map<uint64, nlohmann::json> &entries, bool files_changed,
-    const std::string &settings_dir, const std::string &stamp, std::string &error)
+    const std::string &settings_dir, std::string &error)
 {
     nlohmann::json mods{};
     bool exists = false;
     std::set<uint64> skip{};
     for (const auto &kv : entries) skip.insert(kv.first);
-    if (!edit_mods_json(settings_dir, stamp, skip, mods, exists, error)) return false;
+    if (!edit_mods_json(settings_dir, skip, mods, exists, error)) return false;
 
     for (const auto &kv : entries) {
         auto &e = mods[std::to_string(kv.first)];
@@ -560,7 +537,7 @@ bool set_enabled(const std::string &settings_dir, const std::vector<uint64> &ids
 {
     nlohmann::json mods{}, disabled = load_disabled(settings_dir);
     bool exists = false;
-    if (!edit_mods_json(settings_dir, time_stamp(), {}, mods, exists, error)) return false;
+    if (!edit_mods_json(settings_dir, {}, mods, exists, error)) return false;
     for (auto id : ids) {
         const std::string key = std::to_string(id);
         if (enabled) {
@@ -581,30 +558,42 @@ bool set_enabled(const std::string &settings_dir, const std::vector<uint64> &ids
 
 bool delete_mods(const std::string &settings_dir, const std::vector<uint64> &ids, std::string &error)
 {
-    const std::string stamp = time_stamp();
-    const fs::path backup = fs::u8path(settings_dir) / "mods_backup" / stamp;
     nlohmann::json mods{}, disabled = load_disabled(settings_dir);
     bool exists = false;
     // read before anything moves, a broken mods.json stops the deletion
-    if (!edit_mods_json(settings_dir, stamp, std::set<uint64>(ids.begin(), ids.end()), mods, exists, error)) return false;
+    if (!edit_mods_json(settings_dir, std::set<uint64>(ids.begin(), ids.end()), mods, exists, error)) return false;
 
+    std::vector<uint64> moved{};
+    bool ok = true;
     for (auto id : ids) {
-        const std::string key = std::to_string(id);
+        // moved out of the way first, so a file that is in use can't leave half a mod behind
+        const fs::path trash = fs::u8path(staging_dir(settings_dir, id) + "_delete");
+        std::error_code ec{};
+        fs::remove_all(trash, ec);
         for (const auto &dir : { mod_path(settings_dir, id), image_path(settings_dir, id) }) {
-            std::error_code ec{};
             if (!fs::exists(dir, ec)) continue;
-            const fs::path to = free_path(backup / dir.parent_path().filename() / key);
-            fs::create_directories(to.parent_path(), ec);
-            fs::rename(dir, to, ec);
+            fs::create_directories(trash, ec);
+            fs::rename(dir, trash / dir.parent_path().filename(), ec);
             if (ec) {
-                error = "can't move " + dir.u8string() + " (in use by the game?): " + ec.message();
-                return false;
+                error = "can't delete " + dir.u8string() + " (in use by the game?): " + ec.message();
+                ok = false;
+                break;
             }
         }
-        mods.erase(key);
-        disabled.erase(key);
+        if (!ok) break;
+        moved.push_back(id);
+        mods.erase(std::to_string(id));
+        disabled.erase(std::to_string(id));
     }
-    return save_disabled(settings_dir, disabled, error) && (!exists || save_json(fs::u8path(settings_dir) / "mods.json", mods, error));
+    // the moved mods are gone for the emu either way, so the json files follow them
+    ok = save_disabled(settings_dir, disabled, error) && (!exists || save_json(fs::u8path(settings_dir) / "mods.json", mods, error)) && ok;
+    for (auto id : moved) {
+        std::error_code ec{};
+        fs::remove_all(fs::u8path(staging_dir(settings_dir, id) + "_delete"), ec);
+    }
+    std::error_code ec{};
+    fs::remove(fs::u8path(settings_dir) / "mods_incoming", ec); // only works when it is empty
+    return ok;
 }
 
 // ---------------------------------------------------------------- scan
@@ -678,7 +667,7 @@ bool create_structure(const std::string &settings_dir, uint64 id, std::string &e
             return false;
         }
     }
-    return !id || update_mods_json({ { id, nlohmann::json::object() } }, false, settings_dir, time_stamp(), error);
+    return !id || update_mods_json({ { id, nlohmann::json::object() } }, false, settings_dir, error);
 }
 
 std::string staging_dir(const std::string &settings_dir, uint64 id)
@@ -686,44 +675,44 @@ std::string staging_dir(const std::string &settings_dir, uint64 id)
     return (fs::u8path(settings_dir) / "mods_incoming" / std::to_string(id)).u8string();
 }
 
-bool install_staged(uint64 id, const nlohmann::json &entry, const std::string &settings_dir, const std::string &stamp, std::string &error)
+bool install_staged(uint64 id, const nlohmann::json &entry, const std::string &settings_dir, std::string &error)
 {
     struct Move {
         fs::path from, to, old;
-        bool backed_up = false, moved = false;
+        bool replaced = false, moved = false;
     };
     const fs::path staged = fs::u8path(staging_dir(settings_dir, id));
-    const fs::path backup = fs::u8path(settings_dir) / "mods_backup" / stamp;
+    const fs::path old = fs::u8path(staging_dir(settings_dir, id) + "_old"); // the replaced version until all went well
     Move moves[2]{};
     moves[0].from = staged / "mod";
     moves[0].to = mod_path(settings_dir, id);
-    moves[0].old = backup / "mods" / std::to_string(id);
+    moves[0].old = old / "mod";
     moves[1].from = staged / "image";
     moves[1].to = image_path(settings_dir, id);
-    moves[1].old = backup / "mod_images" / std::to_string(id);
+    moves[1].old = old / "image";
 
     // all on one drive, so these are renames that can be undone
     auto roll_back = [&moves]() {
         for (auto &m : moves) {
             std::error_code ec{};
             if (m.moved) fs::rename(m.to, m.from, ec);
-            if (m.backed_up) fs::rename(m.old, m.to, ec);
+            if (m.replaced) fs::rename(m.old, m.to, ec);
         }
     };
 
+    std::error_code ec{};
+    fs::remove_all(old, ec); // left over from a crash
     for (auto &m : moves) {
-        std::error_code ec{};
         if (!fs::is_directory(m.from, ec)) continue;
         if (fs::exists(m.to, ec)) {
-            m.old = free_path(m.old);
-            fs::create_directories(m.old.parent_path(), ec);
+            fs::create_directories(old, ec);
             fs::rename(m.to, m.old, ec);
             if (ec) {
                 error = "can't replace " + m.to.u8string() + " (in use by the game?): " + ec.message();
                 roll_back();
                 return false;
             }
-            m.backed_up = true;
+            m.replaced = true;
         }
         fs::create_directories(m.to.parent_path(), ec);
         fs::rename(m.from, m.to, ec);
@@ -734,7 +723,7 @@ bool install_staged(uint64 id, const nlohmann::json &entry, const std::string &s
         }
         m.moved = true;
     }
-    if (!update_mods_json({ { id, clean_entry(entry) } }, true, settings_dir, stamp, error)) {
+    if (!update_mods_json({ { id, clean_entry(entry) } }, true, settings_dir, error)) {
         roll_back();
         return false;
     }
@@ -742,8 +731,8 @@ bool install_staged(uint64 id, const nlohmann::json &entry, const std::string &s
     nlohmann::json disabled = load_disabled(settings_dir);
     std::string ignored{};
     if (disabled.erase(std::to_string(id))) save_disabled(settings_dir, disabled, ignored);
-    std::error_code ec{};
     fs::remove_all(staged, ec);
+    fs::remove_all(old, ec);
     fs::remove(staged.parent_path(), ec); // mods_incoming, only works when it is empty
     return true;
 }
@@ -895,7 +884,6 @@ bool import_mods(const std::vector<Source> &sources, const std::string &settings
     job.total = total;
     if (!enough_space(settings_dir, total, job.error)) return false;
 
-    const std::string stamp = time_stamp();
     for (size_t i = 0; i < sources.size(); ++i) {
         const auto &s = sources[i];
         const fs::path staged = fs::u8path(staging_dir(settings_dir, s.id));
@@ -907,7 +895,7 @@ bool import_mods(const std::vector<Source> &sources, const std::string &settings
             job.error = "mod " + std::to_string(s.id) + " does not match its hash in manifest.json";
             ok = false;
         }
-        if (ok) ok = install_staged(s.id, s.entry, settings_dir, stamp, job.error);
+        if (ok) ok = install_staged(s.id, s.entry, settings_dir, job.error);
         if (!ok) {
             fs::remove_all(staged, ec);
             return false;
@@ -1042,7 +1030,7 @@ bool update_details(const std::vector<uint64> &ids, uint32 appid, const std::str
         return false;
     }
     job.count = (int)entries.size();
-    return update_mods_json(entries, false, settings_dir, time_stamp(), job.error);
+    return update_mods_json(entries, false, settings_dir, job.error);
 }
 
 }

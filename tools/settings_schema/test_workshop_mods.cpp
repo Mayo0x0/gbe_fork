@@ -120,20 +120,18 @@ static void test_files(const fs::path &root)
     CHECK(mods.size() == 2 && mods[1].id == 22 && mods[1].file_count == 2 && mods[1].size == 3000002 && mods[1].enabled);
     const std::string hash_v1 = mods[1].hash;
 
-    // replaced: old files in the backup, hand-made fields stay, fields about the old files go
+    // replaced: old files gone, hand-made fields stay, fields about the old files go
     j["22"]["description"] = "by hand";
     j["22"]["path"] = "C:/elsewhere";
     j["22"]["custom"] = 1;
     put(s / "mods.json", j.dump());
-    fs::remove_all(s / "mods_backup");
     put(steam / "22/info.txt", "v2!");
     Job again{};
     CHECK(import_mods(sources, dir, again));
     j = load(s / "mods.json");
     CHECK(j["22"]["description"] == "by hand" && j["22"]["custom"] == 1 && !j["22"].contains("path"));
     CHECK(slurp(s / "mods/22/info.txt") == "v2!" && scanned(dir)[1].hash != hash_v1);
-    const fs::path backup = fs::directory_iterator(s / "mods_backup")->path();
-    CHECK(slurp(backup / "mods/22/info.txt") == "v1" && load(backup / "mods.json")["22"]["path"] == "C:/elsewhere");
+    CHECK(!fs::exists(s / "mods_backup") && !fs::exists(s / "mods_incoming"));
 
     // export and import the export elsewhere
     put(s / "mod_images/22/p.png", "png");
@@ -203,12 +201,10 @@ static void test_files(const fs::path &root)
 
     // delete moves the folders away
     CHECK(set_enabled(dir, { 44 }, false, error));
-    fs::remove_all(s / "mods_backup");
     CHECK(delete_mods(dir, { 22, 44 }, error));
     j = load(s / "mods.json");
     CHECK(!j.contains("22") && !j.contains("44") && j.contains("11") && !fs::exists(s / "mods/22") && !fs::exists(s / "mod_images/22"));
-    const fs::path deleted = fs::directory_iterator(s / "mods_backup")->path();
-    CHECK(slurp(deleted / "mods/22/info.txt") == "v2!" && fs::exists(deleted / "mod_images/22/p.png") && !fs::exists(s / "mods_disabled.json"));
+    CHECK(!fs::exists(s / "mods_backup") && !fs::exists(s / "mods_incoming") && !fs::exists(s / "mods_disabled.json"));
     CHECK(scanned(dir).size() == 1);
 
     // without mods.json the emu finds every folder, deleting doesn't create the file
@@ -307,7 +303,7 @@ static void test_share(const fs::path &root)
     for (size_t i = 0; i < 3; ++i) CHECK(theirs[i].hash == mine[i].hash && theirs[i].enabled);
     CHECK(slurp(b / "mods/1/big.bin") == big && slurp(b / "mod_images/1/p.jpg") == "jpg" && !fs::exists(b / "mods_incoming"));
     CHECK(load(b / "mods.json")["1"]["title"] == "One" && !load(b / "mods.json")["1"].contains("path"));
-    CHECK(slurp(fs::directory_iterator(b / "mods_backup")->path() / "mods/2/x.txt") == "old");
+    CHECK(slurp(b / "mods/2/x.txt") == "two" && !fs::exists(b / "mods_backup"));
 
     // an offer that is over can't be used to read files
     Mod_Sync req{};
@@ -373,6 +369,51 @@ static void test_share(const fs::path &root)
     CHECK(view(sb, true).state == Share::State::Failed && !fs::exists(b / "mods_incoming"));
     net.pump(now += std::chrono::seconds(61));
     CHECK(view(sa, false).state == Share::State::Failed);
+
+    // a request answered by an offer of exactly these mods needs no second yes
+    net.filter = {};
+    sa.cancel(2, false);
+    sb.cancel(1, true);
+    fs::remove_all(b);
+    sb.request_mods(1, { 2, 3, 77 });
+    net.pump(now);
+    auto reqs = sa.requests();
+    CHECK(sa.take_new_requests() == std::vector<uint64>{ 2 } && reqs.size() == 1 && reqs[0].theirs && (reqs[0].mods == std::vector<uint64>{ 2, 3, 77 }));
+    CHECK(sb.requests().size() == 1 && !sb.requests()[0].theirs && sb.requests()[0].error.empty());
+    CHECK(sa.answer_request(2, { mine[1], mine[2] }) && sa.requests().empty() && !sa.answer_request(2, { mine[1] }));
+    net.pump(now);
+    net.pump(now);
+    CHECK(view(sb, true).state == Share::State::Done && sb.requests().empty() && scanned(db).size() == 2);
+
+    // an offer with more than was asked for has to be accepted
+    sa.cancel(2, false);
+    sb.cancel(1, true);
+    sb.request_mods(1, { 2 });
+    net.pump(now);
+    CHECK(sa.answer_request(2, { mine[0], mine[1] }));
+    net.pump(now);
+    CHECK(view(sb, true).state == Share::State::Waiting && sb.requests().size() == 1);
+    sb.cancel(1, true);
+    sb.drop_request(1, false, "cancelled");
+    net.pump(now);
+    CHECK(sa.requests().empty() && view(sa, false).state == Share::State::Failed);
+
+    // declined; an offer that claims to answer a declined request is not taken without asking
+    sa.cancel(2, false);
+    sb.request_mods(1, { 1 });
+    net.pump(now);
+    sa.drop_request(2, true, "declined");
+    net.pump(now);
+    CHECK(sb.requests().size() == 1 && sb.requests()[0].error == "declined");
+    sb.drop_request(1, false, "cancelled");
+    CHECK(sb.requests().empty());
+    sb.request_mods(1, { 1 });
+    sb.request_mods(1, { 2 }); // replaces the first one, the friend sees only the newest
+    net.pump(now);
+    CHECK(sa.requests().size() == 1 && (sa.requests()[0].mods == std::vector<uint64>{ 2 }));
+    sb.friend_gone(1);
+    CHECK(sb.requests()[0].error.size());
+    sb.drop_request(1, false, "");
 
     // decline, and a friend who leaves
     net.filter = {};
