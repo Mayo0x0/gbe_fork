@@ -182,6 +182,11 @@ static void test_files(const fs::path &root)
 
     CHECK(create_structure(dir, 44, error) && fs::is_directory(s / "mods/44") && load(s / "mods.json")["44"]["title"] == "44");
 
+    // titles only, nothing is written
+    const std::string before = slurp(s / "mods.json");
+    Job titles{};
+    CHECK(fetch_titles({ 11, 22 }, 10, post, titles) && titles.titles.size() == 1 && titles.titles[11] == "Eleven" && slurp(s / "mods.json") == before);
+
     // disable keeps the files and the entry, enable brings the same entry back
     CHECK(set_enabled(dir, { 11, 99 }, false, error));
     CHECK(!load(s / "mods.json").contains("11") && load(s / "mods_disabled.json")["11"]["title"] == "Eleven" && fs::exists(s / "mods/11/main.lua"));

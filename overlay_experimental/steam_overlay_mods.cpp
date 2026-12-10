@@ -89,6 +89,7 @@ enum MT_Text : int {
     MT_CalcHashesTip,
     MT_NoHash,
     MT_HashMissing,
+    MT_LoadingTitles,
     MT_Request,
     MT_RequestMissing,
     MT_RequestTip,
@@ -183,6 +184,7 @@ const MT_Pair mt_texts[MT_Count] = {
     { "Needed to compare and send mods, this also happens by itself then. Reads all new and changed mod files once.", "Nötig zum Vergleichen und Senden von Mods, passiert dann auch von selbst. Liest alle neuen und geänderten Mod-Dateien einmal." },
     { "no hash yet", "noch kein Hash" },
     { "%d of your mods have no hash yet", "%d deiner Mods haben noch keinen Hash" },
+    { "Loading titles from Steam", "Lade Titel von Steam" },
     { "Request", "Anfordern" },
     { "Request missing mods (%d)", "Fehlende Mods anfordern (%d)" },
     { "Asks the friend to send this mod, it is received without asking you again", "Bittet den Freund, diesen Mod zu senden. Er wird ohne weitere Nachfrage empfangen" },
@@ -300,6 +302,11 @@ void Steam_Overlay::render_gbe_mods_tab()
 
     if (gbe_mods_job && gbe_mods_job->finished) {
         auto job = std::move(gbe_mods_job);
+        if (gbe_mods_action == Mods_Action::Titles) {
+            // nice to have, so offline or a Steam error stays quiet
+            gbe_mods_titles.insert(job->titles.begin(), job->titles.end());
+            job->ok = true;
+        }
         const bool listing = gbe_mods_action == Mods_Action::Scan || gbe_mods_action == Mods_Action::Hash;
         // a cancelled hash calculation still has a usable list
         if (listing && (job->ok || job->mods.size())) {
@@ -321,6 +328,7 @@ void Steam_Overlay::render_gbe_mods_tab()
         } else {
             switch (gbe_mods_action) {
             case Mods_Action::Scan: break;
+            case Mods_Action::Titles: break;
             case Mods_Action::Hash: if (gbe_mods_send_to) gbe_mods_offer(); break;
             case Mods_Action::Import:
                 gbe_set_status(format(MT(MT_DoneImport), job->count), false);
@@ -333,7 +341,7 @@ void Steam_Overlay::render_gbe_mods_tab()
                 gbe_open_folder(job->path);
             break;
             }
-            if (!listing && gbe_mods_action != Mods_Action::Export) {
+            if (!listing && gbe_mods_action != Mods_Action::Export && gbe_mods_action != Mods_Action::Titles) {
                 gbe_restart_needed = true;
                 gbe_mods_rescan = true;
             }
@@ -356,7 +364,21 @@ void Steam_Overlay::render_gbe_mods_tab()
     if (gbe_mods_rescan && !gbe_mods_job) {
         gbe_mods_rescan = false;
         gbe_mods_start_scan(Mods_Action::Scan, [](uint64) { return false; });
-    } else if (gbe_mods_hash_all && !gbe_mods_job) {
+    } else if (gbe_mods_scanned && !gbe_mods_job) {
+        // titles of the mods in Steam's workshop folder, asked once per id and game start
+        std::vector<uint64> ids{};
+        for (const auto &s : gbe_mods_sources) {
+            if (!s.entry.contains("title") && !gbe_mods_titles.count(s.id) && gbe_mods_titles_asked.insert(s.id).second) ids.push_back(s.id);
+        }
+        if (ids.size()) {
+            const uint32 appid = settings->get_local_game_id().AppID();
+            gbe_mods_start(Mods_Action::Titles, [ids, appid](Job &job) {
+                lan_only_allow_this_thread();
+                return fetch_titles(ids, appid, gbe_achgen::curl_http_post(), job);
+            });
+        }
+    }
+    if (gbe_mods_hash_all && !gbe_mods_job) {
         gbe_mods_hash_all = false;
         gbe_mods_start_scan(Mods_Action::Hash, [](uint64) { return true; });
     }
@@ -366,6 +388,7 @@ void Steam_Overlay::render_gbe_mods_tab()
         ImGui::SameLine();
         int label = MT_Working;
         if (gbe_mods_action == Mods_Action::Hash) label = MT_Hashing;
+        else if (gbe_mods_action == Mods_Action::Titles) label = MT_LoadingTitles;
         else if (gbe_mods_action == Mods_Action::Import) label = MT_Importing;
         else if (gbe_mods_action == Mods_Action::Export) label = MT_Exporting;
         ImGui::TextUnformatted(MT(label));
@@ -699,7 +722,9 @@ void Steam_Overlay::render_gbe_mods_import()
                 ImGui::TableNextColumn();
                 ImGui::Text("%llu", (unsigned long long)s.id);
                 ImGui::TableNextColumn();
-                const std::string title = s.entry.value("title", mine != own.end() ? mine->second->title : std::string());
+                auto steam_title = gbe_mods_titles.find(s.id);
+                std::string title = s.entry.value("title", mine != own.end() ? mine->second->title : std::string());
+                if (!s.entry.contains("title") && steam_title != gbe_mods_titles.end()) title = steam_title->second;
                 ImGui::TextUnformatted(title.c_str());
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(s.origin.c_str());
