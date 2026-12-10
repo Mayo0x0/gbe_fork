@@ -89,6 +89,15 @@ enum MT_Text : int {
     MT_CalcHashesTip,
     MT_NoHash,
     MT_HashMissing,
+    MT_Request,
+    MT_RequestMissing,
+    MT_RequestTip,
+    MT_TheirRequest,
+    MT_NotHere,
+    MT_SendRequested,
+    MT_MyRequest,
+    MT_MyRequestFailed,
+    MT_RequestNotification,
 
     MT_Count
 };
@@ -118,18 +127,18 @@ const MT_Pair mt_texts[MT_Count] = {
     { "Enable (%d)", "Aktivieren (%d)" },
     { "Disable (%d)", "Deaktivieren (%d)" },
     { "Delete (%d)", "Löschen (%d)" },
-    { "Delete %d mods? They are moved into %smods_backup\\ and can be restored from there by hand.", "%d Mods löschen? Sie werden nach %smods_backup\\ verschoben und lassen sich von dort von Hand zurückholen." },
+    { "Delete %d mods for good? This can't be undone.", "%d Mods endgültig löschen? Das lässt sich nicht rückgängig machen." },
     { "Delete", "Löschen" },
     { "%d mods enabled", "%d Mods aktiviert" },
     { "%d mods disabled", "%d Mods deaktiviert" },
-    { "%d mods deleted, moved into mods_backup", "%d Mods gelöscht, nach mods_backup verschoben" },
+    { "%d mods deleted", "%d Mods gelöscht" },
     { "Select all", "Alle auswählen" },
     { "Select none", "Keine auswählen" },
     { "Export (%d)", "Exportieren (%d)" },
     { "Get details from Steam (%d)", "Details von Steam holen (%d)" },
     { "Writes title, description, tags, owner, dates and the preview image into mods.json and mod_images (no account or key needed)", "Schreibt Titel, Beschreibung, Tags, Ersteller, Datum und Vorschaubild in mods.json und mod_images (ohne Konto oder Key)" },
     { "Import", "Importieren" },
-    { "Found in Steam's workshop folder and in %s (exported folders, or mod folders named after their ID). A replaced mod is kept in steam_settings/mods_backup.", "Gefunden im Workshop-Ordner von Steam und in %s (exportierte Ordner oder Mod-Ordner mit der ID als Namen). Ein ersetzter Mod bleibt in steam_settings/mods_backup erhalten." },
+    { "Found in Steam's workshop folder and in %s (exported folders, or mod folders named after their ID). A mod that is already there is replaced.", "Gefunden im Workshop-Ordner von Steam und in %s (exportierte Ordner oder Mod-Ordner mit der ID als Namen). Ein schon vorhandener Mod wird ersetzt." },
     { "Open imports folder", "Import-Ordner öffnen" },
     { "Nothing to import found", "Nichts zum Importieren gefunden" },
     { "Import (%d)", "Importieren (%d)" },
@@ -174,6 +183,15 @@ const MT_Pair mt_texts[MT_Count] = {
     { "Needed to compare and send mods, this also happens by itself then. Reads all new and changed mod files once.", "Nötig zum Vergleichen und Senden von Mods, passiert dann auch von selbst. Liest alle neuen und geänderten Mod-Dateien einmal." },
     { "no hash yet", "noch kein Hash" },
     { "%d of your mods have no hash yet", "%d deiner Mods haben noch keinen Hash" },
+    { "Request", "Anfordern" },
+    { "Request missing mods (%d)", "Fehlende Mods anfordern (%d)" },
+    { "Asks the friend to send this mod, it is received without asking you again", "Bittet den Freund, diesen Mod zu senden. Er wird ohne weitere Nachfrage empfangen" },
+    { "%s asks you for %d mods", "%s bittet dich um %d Mods" },
+    { "not here", "nicht vorhanden" },
+    { "Send", "Senden" },
+    { "Asked %s for %d mods, waiting for an answer", "%s um %d Mods gebeten, warte auf Antwort" },
+    { "Request to %s: %s", "Anfrage an %s: %s" },
+    { "%s asks you for %d mods. Open GBE settings > Workshop mods to send them.", "%s bittet dich um %d Mods. Senden unter GBE-Einstellungen > Workshop-Mods." },
 };
 
 const ImVec4 color_ok{ 0.3f, 0.85f, 0.3f, 1.0f };
@@ -250,8 +268,11 @@ void Steam_Overlay::gbe_mods_offer()
 {
     std::vector<Mod> mods{};
     for (const auto &m : gbe_mods_list) if (gbe_mods_send.count(m.id)) mods.push_back(m);
-    get_steam_client()->steam_friends->mod_share->offer(gbe_mods_send_to, mods);
+    auto &share = get_steam_client()->steam_friends->mod_share;
+    if (!gbe_mods_answer) share->offer(gbe_mods_send_to, mods);
+    else if (!share->answer_request(gbe_mods_send_to, mods)) gbe_set_status("the request was withdrawn", true);
     gbe_mods_send_to = 0;
+    gbe_mods_answer = false;
 }
 
 // steam callback thread, global_mutex is held
@@ -262,6 +283,12 @@ void Steam_Overlay::gbe_mods_check_offers()
         const std::string name = get_steam_client()->steam_friends->GetFriendPersonaName((uint64)id);
         for (const auto &t : share->transfers()) {
             if (t.incoming && t.friend_id == id) add_chat_message_notification(format(MT(MT_OfferNotification), name.c_str(), (int)t.mods.size()));
+        }
+    }
+    for (auto id : share->take_new_requests()) {
+        const std::string name = get_steam_client()->steam_friends->GetFriendPersonaName((uint64)id);
+        for (const auto &r : share->requests()) {
+            if (r.theirs && r.friend_id == id) add_chat_message_notification(format(MT(MT_RequestNotification), name.c_str(), (int)r.mods.size()));
         }
     }
 }
@@ -350,6 +377,7 @@ void Steam_Overlay::render_gbe_mods_tab()
 
     if (ImGui::BeginChild("##gbemods")) {
         render_gbe_mods_transfers();
+        render_gbe_mods_requests();
         if (gbe_mods_scanned) {
             render_gbe_mods_own();
             render_gbe_mods_import();
@@ -417,6 +445,50 @@ void Steam_Overlay::render_gbe_mods_transfers()
     gbe_mods_received = std::move(received);
 }
 
+void Steam_Overlay::render_gbe_mods_requests()
+{
+    auto &share = get_steam_client()->steam_friends->mod_share;
+    std::map<uint64, const Mod *> own{};
+    for (const auto &m : gbe_mods_list) own[m.id] = &m;
+
+    for (const auto &r : share->requests()) {
+        std::string name = std::to_string(r.friend_id);
+        for (const auto &f : friends) if (f.first.id() == r.friend_id) name = f.first.name();
+        ImGui::PushID((int)r.friend_id);
+        ImGui::PushID(r.theirs);
+        if (!r.theirs) {
+            if (r.error.empty()) ImGui::Text(MT(MT_MyRequest), name.c_str(), (int)r.mods.size());
+            else ImGui::TextColored(color_error, MT(MT_MyRequestFailed), name.c_str(), r.error.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button(MT(r.error.empty() ? MT_Cancel : MT_Close))) share->drop_request(r.friend_id, false, "cancelled");
+        } else {
+            ImGui::TextColored(color_warn, MT(MT_TheirRequest), name.c_str(), (int)r.mods.size());
+            std::set<uint64> here{};
+            for (auto id : r.mods) if (own.count(id)) here.insert(id);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(here.empty() || gbe_mods_job);
+            if (ImGui::Button(MT(MT_SendRequested))) {
+                // offered once their hashes are known, see gbe_mods_offer()
+                gbe_mods_send_to = r.friend_id;
+                gbe_mods_answer = true;
+                gbe_mods_send = here;
+                gbe_mods_start_scan(Mods_Action::Hash, [here](uint64 id) { return here.count(id) > 0; });
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(MT(MT_Decline))) share->drop_request(r.friend_id, true, "declined");
+            for (size_t i = 0; i < r.mods.size() && i < 10; ++i) {
+                auto m = own.find(r.mods[i]);
+                if (m != own.end()) ImGui::BulletText("%s (%llu)", m->second->title.c_str(), (unsigned long long)r.mods[i]);
+                else ImGui::BulletText("%llu: %s", (unsigned long long)r.mods[i], MT(MT_NotHere));
+            }
+            if (r.mods.size() > 10) ImGui::BulletText("...");
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+    }
+}
+
 void Steam_Overlay::render_gbe_mods_own()
 {
     ImGui::SeparatorText(format(MT(MT_OwnMods), (int)gbe_mods_list.size()).c_str());
@@ -472,7 +544,7 @@ void Steam_Overlay::render_gbe_mods_own()
     if (ImGui::Button((format(MT(MT_Delete), (int)ids.size()) + "###moddelete").c_str())) ImGui::OpenPopup("##moddelete");
     ImGui::EndDisabled();
     if (ImGui::BeginPopup("##moddelete")) {
-        ImGui::TextUnformatted(format(MT(MT_DeleteConfirm), (int)ids.size(), settings_dir.c_str()).c_str());
+        ImGui::TextUnformatted(format(MT(MT_DeleteConfirm), (int)ids.size()).c_str());
         if (ImGui::Button(MT(MT_Yes))) {
             std::string error{};
             done(delete_mods(settings_dir, ids, error), error, MT_DoneDelete);
@@ -677,6 +749,7 @@ void Steam_Overlay::render_gbe_mods_compare()
     if (ImGui::Button((format(MT(MT_Send), (int)gbe_mods_selected.size()) + "###modsend").c_str())) {
         // offered once the hashes of these mods are known, at once when they already are
         gbe_mods_send_to = gbe_mods_friend;
+        gbe_mods_answer = false;
         gbe_mods_send = gbe_mods_selected;
         gbe_mods_start_scan(Mods_Action::Hash, [ids = gbe_mods_send](uint64 id) { return ids.count(id) > 0; });
     }
@@ -715,14 +788,22 @@ void Steam_Overlay::render_gbe_mods_compare()
         gbe_mods_selected.clear();
         for (const auto &r : rows) if (state(r.second) == MT_OnlyMine) gbe_mods_selected.insert(r.first);
     }
+    ImGui::SameLine();
+    std::vector<uint64> missing{};
+    for (const auto &r : rows) if (state(r.second) == MT_OnlyTheirs) missing.push_back(r.first);
+    ImGui::BeginDisabled(missing.empty());
+    if (ImGui::Button((format(MT(MT_RequestMissing), (int)missing.size()) + "###modreqall").c_str())) share->request_mods(gbe_mods_friend, missing);
+    ImGui::SetItemTooltip("%s", MT(MT_RequestTip));
+    ImGui::EndDisabled();
 
-    if (!ImGui::BeginTable("##modcompare", 5, table_flags, table_size(rows.size()))) return;
+    if (!ImGui::BeginTable("##modcompare", 6, table_flags, table_size(rows.size()))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableSetupColumn(MT(MT_ColTitle));
     ImGui::TableSetupColumn(MT(MT_Mine), ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableSetupColumn(MT(MT_Friend), ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableSetupColumn(MT(MT_ColState), ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableHeadersRow();
     for (const auto &r : rows) {
         const int st = state(r.second);
@@ -743,6 +824,13 @@ void Steam_Overlay::render_gbe_mods_compare()
         }
         ImGui::TableNextColumn();
         ImGui::TextColored(st == MT_Same ? color_ok : st == MT_Different ? color_error : color_warn, "%s", MT(st));
+        ImGui::TableNextColumn();
+        if (st == MT_OnlyTheirs || st == MT_Different) {
+            ImGui::PushID((int)r.first);
+            if (ImGui::SmallButton(MT(MT_Request))) share->request_mods(gbe_mods_friend, { r.first });
+            ImGui::SetItemTooltip("%s", MT(MT_RequestTip));
+            ImGui::PopID();
+        }
     }
     ImGui::EndTable();
 }

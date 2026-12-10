@@ -420,7 +420,8 @@ message Mod_Sync {
         MANIFEST = 4; // json: {files: [[path, size, sha256]], images: [...], entry: {mods.json fields}}
         DATA_REQUEST = 5; // mod_id, file_index, offset
         DATA = 6;
-        END = 7; // empty error: everything received, otherwise declined/cancelled/failed
+        END = 7; // empty error: everything received, otherwise declined/cancelled/failed; also ends a MOD_REQUEST
+        MOD_REQUEST = 8; // json: [mod ids], asks the receiver to offer these mods
     }
 
     Types type = 1;
@@ -432,6 +433,7 @@ message Mod_Sync {
     uint64 offset = 7;
     bytes data = 8;
     string error = 9;
+    uint64 answer_to = 10; // OFFER: request_id of the MOD_REQUEST it answers
 }
 
 message Common_Message {
