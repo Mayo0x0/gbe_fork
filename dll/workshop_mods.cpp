@@ -971,12 +971,16 @@ static std::string to_text(const nlohmann::json &item, const char *key)
     return item.contains(key) && item[key].is_string() ? item[key].get<std::string>() : std::string();
 }
 
-bool update_details(const std::vector<uint64> &ids, uint32 appid, const std::string &settings_dir,
-    const gbe_achgen::Http_Post &post, const gbe_achgen::Http_Get &get, Job &job)
+// the workshop items of this game that Steam knows, by id
+static bool fetch_details(const std::vector<uint64> &ids, uint32 appid, const gbe_achgen::Http_Post &post,
+    std::map<uint64, nlohmann::json> &items, Job &job)
 {
     job.total = ids.size();
-    std::map<uint64, nlohmann::json> entries{};
     for (size_t i = 0; i < ids.size(); i += DETAILS_PER_REQUEST) {
+        if (job.cancel) {
+            job.error = CANCELLED;
+            return false;
+        }
         const size_t n = std::min(DETAILS_PER_REQUEST, ids.size() - i);
         std::string form = "itemcount=" + std::to_string(n), body{};
         for (size_t k = 0; k < n; ++k) form += "&publishedfileids%5B" + std::to_string(k) + "%5D=" + std::to_string(ids[i + k]);
@@ -987,17 +991,42 @@ bool update_details(const std::vector<uint64> &ids, uint32 appid, const std::str
             job.error = "unexpected answer from Steam";
             return false;
         }
-        const auto items = j["response"].value("publishedfiledetails", nlohmann::json::array());
-        for (const auto &item : items) {
-            if (job.cancel) {
-                job.error = CANCELLED;
-                return false;
-            }
-            ++job.done;
+        for (const auto &item : j["response"].value("publishedfiledetails", nlohmann::json::array())) {
             if (!item.is_object()) continue;
             const uint64 id = to_number(item, "publishedfileid");
             if (std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
             if (to_number(item, "result") != 1 || to_number(item, "consumer_app_id") != appid) continue;
+            items[id] = item;
+        }
+        job.done += n;
+    }
+    return true;
+}
+
+bool fetch_titles(const std::vector<uint64> &ids, uint32 appid, const gbe_achgen::Http_Post &post, Job &job)
+{
+    std::map<uint64, nlohmann::json> items{};
+    if (!fetch_details(ids, appid, post, items, job)) return false;
+    for (const auto &kv : items) {
+        const std::string title = to_text(kv.second, "title");
+        if (title.size()) job.titles[kv.first] = title;
+    }
+    return true;
+}
+
+bool update_details(const std::vector<uint64> &ids, uint32 appid, const std::string &settings_dir,
+    const gbe_achgen::Http_Post &post, const gbe_achgen::Http_Get &get, Job &job)
+{
+    std::map<uint64, nlohmann::json> items{}, entries{};
+    if (!fetch_details(ids, appid, post, items, job)) return false;
+    {
+        for (const auto &kv : items) {
+            if (job.cancel) { // the previews take a while
+                job.error = CANCELLED;
+                return false;
+            }
+            const uint64 id = kv.first;
+            const auto &item = kv.second;
 
             nlohmann::json e = nlohmann::json::object();
             if (to_text(item, "title").size()) e["title"] = to_text(item, "title");

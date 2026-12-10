@@ -73,6 +73,7 @@ struct Job {
     std::vector<Source> sources{};
     int count = 0;           // mods imported/exported/looked up
     std::string path{};      // export folder
+    std::map<uint64, std::string> titles{}; // fetch_titles
 };
 
 // runs work in a detached thread, its return value becomes ok
@@ -121,6 +122,8 @@ bool import_mods(const std::vector<Source> &sources, const std::string &settings
 // copies the mods into <export_dir>/gbe_mods_<appid>_<date>/, same layout as steam_settings plus manifest.json
 bool export_mods(const std::vector<uint64> &ids, uint32 appid, const std::string &settings_dir, const std::string &export_dir, Job &job);
 
+// only the titles, into job.titles; for the mods that are not imported yet
+bool fetch_titles(const std::vector<uint64> &ids, uint32 appid, const gbe_achgen::Http_Post &post, Job &job);
 // title, description, tags, owner, dates and preview image from Steam's public workshop API into mods.json,
 // items that Steam doesn't know or that belong to another game are skipped
 bool update_details(const std::vector<uint64> &ids, uint32 appid, const std::string &settings_dir,

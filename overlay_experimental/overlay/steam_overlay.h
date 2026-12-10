@@ -195,11 +195,13 @@ class Steam_Overlay
     int gbe_ach_current = -2; // achievements in the current achievements.json, -1 missing, -2 not read yet
 
     // "Workshop mods" tab, steam_overlay_mods.cpp
-    enum class Mods_Action : uint8 { Scan, Hash, Import, Export, Details, Create };
+    enum class Mods_Action : uint8 { Scan, Titles, Hash, Import, Export, Details, Create };
     std::shared_ptr<gbe_mods::Job> gbe_mods_job{};
     Mods_Action gbe_mods_action = Mods_Action::Scan;
     bool gbe_mods_rescan = true;   // list the folders, without reading the files
     bool gbe_mods_scanned = false;
+    std::map<uint64, std::string> gbe_mods_titles{}; // of import sources, from Steam
+    std::set<uint64> gbe_mods_titles_asked{};
     bool gbe_mods_hash_all = false; // calculate all missing hashes once no other job runs
     uint64 gbe_mods_send_to{};      // friend who gets the mods once their hashes are known
     std::set<uint64> gbe_mods_send{};
