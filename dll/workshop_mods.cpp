@@ -408,6 +408,15 @@ bool enough_space(const std::string &dir, uint64 needed, std::string &error)
     return false;
 }
 
+// path, or path_2, path_3, ... when it is taken (two actions in the same second share a backup folder)
+static fs::path free_path(const fs::path &path)
+{
+    std::error_code ec{};
+    fs::path out = path;
+    for (int i = 2; fs::exists(out, ec) && i < 1000; ++i) out = path.u8string() + "_" + std::to_string(i);
+    return out;
+}
+
 // ---------------------------------------------------------------- mods.json
 
 // missing file: ok with exists=false; a broken file is an error, it must not be overwritten
@@ -458,13 +467,12 @@ static void fill_entry(nlohmann::json &e, uint64 id, const std::string &settings
     }
 }
 
-// merges the new fields into mods.json, everything else in the file stays. files_changed: the mods were replaced
-static bool update_mods_json(const std::map<uint64, nlohmann::json> &entries, bool files_changed,
-    const std::string &settings_dir, const std::string &stamp, std::string &error)
+// loads mods.json for a change and backs it up once per action; without the file, all folders are listed
+// because the emu only loads the listed mods once the file exists
+static bool edit_mods_json(const std::string &settings_dir, const std::string &stamp, const std::set<uint64> &skip,
+    nlohmann::json &mods, bool &exists, std::string &error)
 {
     const fs::path path = fs::u8path(settings_dir) / "mods.json";
-    nlohmann::json mods{};
-    bool exists = false;
     if (!load_mods_json(path, mods, exists, error)) return false;
 
     if (exists) {
@@ -482,9 +490,45 @@ static bool update_mods_json(const std::map<uint64, nlohmann::json> &entries, bo
     } else {
         // the emu stops looking for mod folders once mods.json exists, so list the ones it found so far
         for (auto id : id_folders(fs::u8path(settings_dir) / "mods")) {
-            if (!entries.count(id)) fill_entry(mods[std::to_string(id)], id, settings_dir);
+            if (!skip.count(id)) fill_entry(mods[std::to_string(id)], id, settings_dir);
         }
     }
+    return true;
+}
+
+static bool save_json(const fs::path &path, const nlohmann::json &j, std::string &error)
+{
+    return write_file(path, j.dump(4, ' ', false, nlohmann::json::error_handler_t::replace), error);
+}
+
+// mods_disabled.json, a missing or broken file is empty
+static nlohmann::json load_disabled(const std::string &settings_dir)
+{
+    nlohmann::json disabled{};
+    bool exists = false;
+    std::string ignored{};
+    if (!load_mods_json(fs::u8path(settings_dir) / "mods_disabled.json", disabled, exists, ignored)) disabled = nlohmann::json::object();
+    return disabled;
+}
+
+static bool save_disabled(const std::string &settings_dir, const nlohmann::json &disabled, std::string &error)
+{
+    const fs::path path = fs::u8path(settings_dir) / "mods_disabled.json";
+    if (disabled.size()) return save_json(path, disabled, error);
+    std::error_code ec{};
+    fs::remove(path, ec);
+    return true;
+}
+
+// merges the new fields into mods.json, everything else in the file stays. files_changed: the mods were replaced
+static bool update_mods_json(const std::map<uint64, nlohmann::json> &entries, bool files_changed,
+    const std::string &settings_dir, const std::string &stamp, std::string &error)
+{
+    nlohmann::json mods{};
+    bool exists = false;
+    std::set<uint64> skip{};
+    for (const auto &kv : entries) skip.insert(kv.first);
+    if (!edit_mods_json(settings_dir, stamp, skip, mods, exists, error)) return false;
 
     for (const auto &kv : entries) {
         auto &e = mods[std::to_string(kv.first)];
@@ -509,7 +553,58 @@ static bool update_mods_json(const std::map<uint64, nlohmann::json> &entries, bo
         }
         fill_entry(e, kv.first, settings_dir);
     }
-    return write_file(path, mods.dump(4, ' ', false, nlohmann::json::error_handler_t::replace), error);
+    return save_json(fs::u8path(settings_dir) / "mods.json", mods, error);
+}
+
+bool set_enabled(const std::string &settings_dir, const std::vector<uint64> &ids, bool enabled, std::string &error)
+{
+    nlohmann::json mods{}, disabled = load_disabled(settings_dir);
+    bool exists = false;
+    if (!edit_mods_json(settings_dir, time_stamp(), {}, mods, exists, error)) return false;
+    for (auto id : ids) {
+        const std::string key = std::to_string(id);
+        if (enabled) {
+            auto e = disabled.contains(key) ? disabled[key] : nlohmann::json::object();
+            if (!mods.contains(key)) {
+                fill_entry(e, id, settings_dir);
+                mods[key] = e;
+            }
+            disabled.erase(key);
+        } else if (mods.contains(key)) {
+            disabled[key] = mods[key];
+            mods.erase(key);
+        }
+    }
+    // the entries are only in mods_disabled.json for a moment, a crash in between can only lose text
+    return save_disabled(settings_dir, disabled, error) && save_json(fs::u8path(settings_dir) / "mods.json", mods, error);
+}
+
+bool delete_mods(const std::string &settings_dir, const std::vector<uint64> &ids, std::string &error)
+{
+    const std::string stamp = time_stamp();
+    const fs::path backup = fs::u8path(settings_dir) / "mods_backup" / stamp;
+    nlohmann::json mods{}, disabled = load_disabled(settings_dir);
+    bool exists = false;
+    // read before anything moves, a broken mods.json stops the deletion
+    if (!edit_mods_json(settings_dir, stamp, std::set<uint64>(ids.begin(), ids.end()), mods, exists, error)) return false;
+
+    for (auto id : ids) {
+        const std::string key = std::to_string(id);
+        for (const auto &dir : { mod_path(settings_dir, id), image_path(settings_dir, id) }) {
+            std::error_code ec{};
+            if (!fs::exists(dir, ec)) continue;
+            const fs::path to = free_path(backup / dir.parent_path().filename() / key);
+            fs::create_directories(to.parent_path(), ec);
+            fs::rename(dir, to, ec);
+            if (ec) {
+                error = "can't move " + dir.u8string() + " (in use by the game?): " + ec.message();
+                return false;
+            }
+        }
+        mods.erase(key);
+        disabled.erase(key);
+    }
+    return save_disabled(settings_dir, disabled, error) && (!exists || save_json(fs::u8path(settings_dir) / "mods.json", mods, error));
 }
 
 // ---------------------------------------------------------------- scan
@@ -522,6 +617,7 @@ bool scan(const std::string &settings_dir, Job &job, const std::function<bool(ui
     // a broken mods.json makes the emu detect the folders, same here
     if (!load_mods_json(fs::u8path(settings_dir) / "mods.json", mods_json, exists, ignored)) exists = false;
 
+    const nlohmann::json disabled = load_disabled(settings_dir);
     std::vector<Mod> mods{};
     uint64 missing = 0;
     for (auto id : id_folders(fs::u8path(settings_dir) / "mods")) {
@@ -534,8 +630,9 @@ bool scan(const std::string &settings_dir, Job &job, const std::function<bool(ui
         const uint64 unknown = use_known(settings_dir, "mods", id, m.files) + use_known(settings_dir, "mod_images", id, m.images);
         if (want_hash(id)) missing += unknown;
         const std::string key = std::to_string(id);
-        m.listed = !exists || mods_json.contains(key);
+        m.enabled = !exists || mods_json.contains(key);
         if (mods_json.contains(key)) m.entry = clean_entry(mods_json[key]);
+        else if (disabled.contains(key)) m.entry = clean_entry(disabled[key]);
         m.title = m.entry.value("title", key);
         mods.push_back(std::move(m));
     }
@@ -618,6 +715,7 @@ bool install_staged(uint64 id, const nlohmann::json &entry, const std::string &s
         std::error_code ec{};
         if (!fs::is_directory(m.from, ec)) continue;
         if (fs::exists(m.to, ec)) {
+            m.old = free_path(m.old);
             fs::create_directories(m.old.parent_path(), ec);
             fs::rename(m.to, m.old, ec);
             if (ec) {
@@ -640,6 +738,10 @@ bool install_staged(uint64 id, const nlohmann::json &entry, const std::string &s
         roll_back();
         return false;
     }
+    // a new version of a disabled mod is enabled again
+    nlohmann::json disabled = load_disabled(settings_dir);
+    std::string ignored{};
+    if (disabled.erase(std::to_string(id))) save_disabled(settings_dir, disabled, ignored);
     std::error_code ec{};
     fs::remove_all(staged, ec);
     fs::remove(staged.parent_path(), ec); // mods_incoming, only works when it is empty
