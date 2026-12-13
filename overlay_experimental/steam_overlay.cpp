@@ -391,6 +391,7 @@ void Steam_Overlay::create_fonts()
     }
     add_gbe_settings_font_text();
     add_gbe_mods_font_text();
+    add_gbe_gen_font_text();
     for (int i = 0; i < TRANSLATION_NUMBER_OF_LANGUAGES; i++) {
         font_builder.AddText(translationChat[i]);
         font_builder.AddText(translationCopyId[i]);

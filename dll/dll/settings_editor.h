@@ -136,6 +136,9 @@ public:
     Import_Preview import_preview(const std::string &zip_path) const;
     // backs up the touched local files into backup_dir, then writes the zip content to the local folder
     bool import_apply(const std::string &zip_path, const std::string &backup_dir, std::string &error);
+    // same for files that did not come from a zip: name -> content, only names of ini_files/list_files/data_files
+    Import_Preview preview_files(const std::map<std::string, std::string> &files) const;
+    bool apply_files(const std::map<std::string, std::string> &files, const std::string &backup_dir, std::string &error);
 
     // effective settings without personal values, sent to a friend
     std::string snapshot(uint32 appid) const;
