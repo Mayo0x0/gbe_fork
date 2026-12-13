@@ -19,6 +19,7 @@
 #include "dll/achievement_generator.h"
 #include "dll/dlc_crawler.h"
 #include "dll/mod_share.h"
+#include "dll/gen_emu.h"
 
 static constexpr size_t max_chat_len = 768;
 
@@ -198,6 +199,21 @@ class Steam_Overlay
     std::shared_ptr<gbe_dlc::Job> gbe_dlc_job{};
     std::optional<std::vector<gbe_dlc::Dlc>> gbe_dlc_list{};
     std::set<uint32> gbe_dlc_selected{};
+
+    // "gen.emu.sharp" tab, steam_overlay_genemu.cpp
+    std::shared_ptr<gbe_genemu::Job> gbe_gen_job{};
+    bool gbe_gen_job_logout = false;
+    bool gbe_gen_job_handled = false;
+    std::vector<std::string> gbe_gen_accounts{};
+    bool gbe_gen_accounts_read = false;
+    char gbe_gen_account[128]{};
+    char gbe_gen_password[256]{};
+    char gbe_gen_code[32]{};
+    bool gbe_gen_anon = false;
+    bool gbe_gen_qr = false;
+    std::string gbe_gen_output{}; // steam_settings folder written by the last run
+    std::optional<gbe_genemu::Output> gbe_gen_result{};
+    std::optional<gbe_settings::Import_Preview> gbe_gen_preview{};
 
     // "Workshop mods" tab, steam_overlay_mods.cpp
     enum class Mods_Action : uint8 { Scan, Titles, Hash, Import, Export, Details, Create };
@@ -491,6 +507,11 @@ class Steam_Overlay
     void render_gbe_compare_tab();
     void render_gbe_achievements_tab();
     void render_gbe_dlcs_tab();
+    void render_gbe_changes(const char *id, const std::vector<gbe_settings::Diff> &changes);
+    void add_gbe_gen_font_text();
+    const char *gbe_gen_tab_name() const;
+    void gbe_gen_read_output();
+    void render_gbe_gen_tab();
     void add_gbe_mods_font_text();
     const char *gbe_mods_tab_name() const;
     void gbe_mods_start(Mods_Action action, std::function<bool(gbe_mods::Job &)> work);

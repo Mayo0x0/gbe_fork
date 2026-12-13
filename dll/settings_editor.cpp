@@ -906,7 +906,15 @@ Import_Preview Editor::import_preview(const std::string &zip_path) const
     Import_Preview preview{};
     std::map<std::string, std::string> files{};
     if (!load_import(zip_path, preview.manifest, files, preview.error)) return preview;
+    nlohmann::json manifest = std::move(preview.manifest);
+    preview = preview_files(files);
+    preview.manifest = std::move(manifest);
+    return preview;
+}
 
+Import_Preview Editor::preview_files(const std::map<std::string, std::string> &files) const
+{
+    Import_Preview preview{};
     for (const auto &f : files) {
         const std::string &name = f.first;
         if (std::find(ini_files().begin(), ini_files().end(), name) != ini_files().end()) {
@@ -947,6 +955,11 @@ bool Editor::import_apply(const std::string &zip_path, const std::string &backup
     nlohmann::json manifest{};
     std::map<std::string, std::string> files{};
     if (!load_import(zip_path, manifest, files, error)) return false;
+    return apply_files(files, backup_dir, error);
+}
+
+bool Editor::apply_files(const std::map<std::string, std::string> &files, const std::string &backup_dir, std::string &error)
+{
     if (cfg_folders.local.empty()) { error = "no local settings folder"; return false; }
 
     // back up every local file this import touches

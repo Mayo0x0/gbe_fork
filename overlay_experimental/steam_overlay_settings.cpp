@@ -578,6 +578,33 @@ void Steam_Overlay::render_gbe_lists_tab()
     ImGui::EndChild();
 }
 
+void Steam_Overlay::render_gbe_changes(const char *id, const std::vector<Diff> &changes)
+{
+    if (ImGui::BeginTable(id, 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
+            ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 12))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn(gbe_text(GS_ColFile));
+        ImGui::TableSetupColumn(gbe_text(GS_ColCurrent));
+        ImGui::TableSetupColumn(gbe_text(GS_ColNew));
+        ImGui::TableHeadersRow();
+        for (const auto &c : changes) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            if (c.kind == Diff::Kind::Ini) ImGui::Text("%s / %s / %s", c.key.file.c_str(), c.key.section.c_str(), c.key.key.c_str());
+            else ImGui::TextUnformatted(c.key.file.c_str());
+            ImGui::TableSetColumnIndex(1);
+            if (!c.mine_set) ImGui::TextColored(color_dim, "%s", gbe_text(GS_NotSet));
+            else if (c.kind == Diff::Kind::Ini) ImGui::TextUnformatted(short_value(c.mine).c_str());
+            else ImGui::Text(gbe_text(GS_Lines), count_lines(c.mine));
+            ImGui::TableSetColumnIndex(2);
+            if (c.kind == Diff::Kind::Ini) ImGui::TextUnformatted(short_value(c.theirs).c_str());
+            else ImGui::Text(gbe_text(GS_Lines), count_lines(c.theirs));
+        }
+        ImGui::EndTable();
+    }
+
+}
+
 void Steam_Overlay::render_gbe_transfer_tab()
 {
     const std::string save_dir = local_storage->get_current_save_directory();
@@ -652,28 +679,7 @@ void Steam_Overlay::render_gbe_transfer_tab()
         return;
     }
 
-    if (ImGui::BeginTable("##importchanges", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
-            ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 12))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(gbe_text(GS_ColFile));
-        ImGui::TableSetupColumn(gbe_text(GS_ColCurrent));
-        ImGui::TableSetupColumn(gbe_text(GS_ColNew));
-        ImGui::TableHeadersRow();
-        for (const auto &c : pv.changes) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            if (c.kind == Diff::Kind::Ini) ImGui::Text("%s / %s / %s", c.key.file.c_str(), c.key.section.c_str(), c.key.key.c_str());
-            else ImGui::TextUnformatted(c.key.file.c_str());
-            ImGui::TableSetColumnIndex(1);
-            if (!c.mine_set) ImGui::TextColored(color_dim, "%s", gbe_text(GS_NotSet));
-            else if (c.kind == Diff::Kind::Ini) ImGui::TextUnformatted(short_value(c.mine).c_str());
-            else ImGui::Text(gbe_text(GS_Lines), count_lines(c.mine));
-            ImGui::TableSetColumnIndex(2);
-            if (c.kind == Diff::Kind::Ini) ImGui::TextUnformatted(short_value(c.theirs).c_str());
-            else ImGui::Text(gbe_text(GS_Lines), count_lines(c.theirs));
-        }
-        ImGui::EndTable();
-    }
+    render_gbe_changes("##importchanges", pv.changes);
 
     if (ImGui::Button(gbe_text(GS_ImportApply))) {
         std::string backup = save_dir + "settings_backups" + PATH_SEPARATOR + timestamp() + PATH_SEPARATOR;
@@ -1231,6 +1237,11 @@ void Steam_Overlay::render_gbe_settings_window()
             }
             if (ImGui::BeginTabItem(gbe_mods_tab_name())) {
                 render_gbe_mods_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(gbe_gen_tab_name())) {
+                if (ImGui::BeginChild("##genemu")) render_gbe_gen_tab();
+                ImGui::EndChild();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
