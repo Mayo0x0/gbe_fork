@@ -29,6 +29,7 @@ NAT hole punching with a relay server fallback, the same approach Steam itself u
   - **Achievements from Steam:** downloads names, descriptions (hidden ones too), icons and global unlock rates of the running game from Steam's public web API, no account or API key. Writes `steam_settings/achievements.json` (merged, with backup) and the icons. Works without `disable_lan_only`: only the overlay's download threads may reach Steam, the game stays LAN-only.
   - **DLCs from Steam:** lists the DLCs of the running game from the public Steam store and writes the ticked ones into `[app::dlcs]` of `configs.app.ini`. DLCs that are not in the store (hidden, retired) are missing, `unlock_all=1` covers those.
   - **Workshop mods:** manages `steam_settings/mods`: title, size and SHA-256 hash; enable/disable, delete, export, details from Steam; import from Steam's own workshop folder (titles shown before the import) and from `GSE Saves/imports/`; compare mods with a friend by hash, send mods to a friend (the friend accepts first) or request them from a friend, every file checked by hash before install. Hashes are cached in `steam_settings/mods_hashes.json`. No backups of replaced mods, no download from the workshop.
+  - **gen.emu.sharp:** runs the external config generator [gen.emu.sharp](https://github.com/Mayo0x0/gen.emu.sharp/releases) for the running game, so the overlay also gets what the public web APIs don't have: `stats.json`, controller configs, depots, branches and cloud save paths. Login in the overlay: anonymous, account + password with the Steam Guard code typed into the overlay, or a QR code shown in the overlay for the Steam mobile app; stored logins are kept by gen.emu.sharp and can be logged out. Shows the tool's log and a preview of the changes, then takes the result into `steam_settings` with a backup.
   - Comparing settings and mods needs this version on both sides.
 
 ### Lobby and invites
@@ -70,6 +71,7 @@ Further arguments: `--verbose`, `--max-clients` (default 10000), `--max-clients-
 Diagnostics: the environment variable `GBE_RELAY_FORCE_RELAY=1` disables hole punching, so all traffic goes through the relay. The debug builds log registration, peers and direct connections in `STEAM_LOG_*.log`. Details: `tools/relay/README.md`.
 
 ## Limitations
+- The gen.emu.sharp tab needs gen.emu.sharp (about 111 MB) in `GSE Saves/gen.emu.sharp/`, it is not part of this release.
 - Without `relay_room_key` and `relay_password` the traffic between the players is not encrypted. With only `relay_password`, whoever runs the relay could read it.
 - One relay process uses one CPU core. For more load, run several relays and split the players between them.
 - IPv4 only.
@@ -81,11 +83,25 @@ Diagnostics: the environment variable `GBE_RELAY_FORCE_RELAY=1` disables hole pu
 - Encryption: self-check with two clients over a simulated network, direct and through the relay, and the relay's password check over UDP. **Not tested in a game or between two PCs yet.**
 - Lobby/invites: Teardown with 3 instances on one PC (LAN and relay mode).
 - Overlay: achievements in Teardown; workshop mods sent between two game instances on one PC; DLC list and Steam lookups against the live Steam API. Mod sharing not tested between two PCs or over a relay yet.
+- gen.emu.sharp tab: Teardown with an anonymous run and taking the result over, QR code display, cancel, the tool ends with the game. Login with password + Steam Guard code and a scanned QR code not tested in the overlay yet (they work in gen.emu.sharp itself). Linux build not compiled.
 - The relay server was only run on Windows.
 
 ---
 
 # Changelog
+
+## `release-2026_12_13-combined`
+
+New tab **gen.emu.sharp** in the `GBE settings` window of the overlay (experimental build).
+
+- Runs the external generator [gen.emu.sharp](https://github.com/Mayo0x0/gen.emu.sharp/releases) for the running game as a separate process. Put the files of a gen.emu.sharp release into `GSE Saves/gen.emu.sharp/` (the tab shows the folder and opens it); this folder is shared by all games, gen.emu.sharp keeps its logins and output there.
+- Login: anonymous (no stats and achievements), account + password (passed in the environment, not on the command line) with the Steam Guard code typed into the overlay, or a QR code drawn in the overlay for the Steam mobile app. Stored logins can be picked from a list and logged out.
+- The tool's log is shown live. The result is previewed first (changed ini values, list and data files, controller files), `Take over into steam_settings` backs up everything it replaces into `GSE Saves/settings_backups/`.
+  - Ini files are merged, other local values stay. `unlock_all` is never taken over (gen.emu.sharp always writes `0`).
+  - Controller configs replace the action sets (`.txt`) of `steam_settings/controller`, the `glyphs` folder stays.
+- The tool ends with the game (and with `Cancel`) and gets no other handles of the game process. On Linux `LD_PRELOAD` is removed from its environment.
+
+Tested: Teardown with an anonymous run and taking the result over (DLCs, cloud save paths, branches, depots, languages; `unlock_all` unchanged), QR code display, cancel, killing the game while the tool waits for a QR login. Not tested in the overlay yet: login with password + Steam Guard code and a scanned QR code. Linux build not compiled.
 
 ## `release-2026_12_10b-combined`
 
