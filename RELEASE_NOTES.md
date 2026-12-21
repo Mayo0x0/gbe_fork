@@ -83,12 +83,22 @@ Diagnostics: the environment variable `GBE_RELAY_FORCE_RELAY=1` disables hole pu
 - Encryption: self-check with two clients over a simulated network, direct and through the relay, and the relay's password check over UDP. **Not tested in a game or between two PCs yet.**
 - Lobby/invites: Teardown with 3 instances on one PC (LAN and relay mode).
 - Overlay: achievements in Teardown; workshop mods sent between two game instances on one PC; DLC list and Steam lookups against the live Steam API. Mod sharing not tested between two PCs or over a relay yet.
-- gen.emu.sharp tab: Teardown with an anonymous run and taking the result over, QR code display, cancel, the tool ends with the game. Login with password + Steam Guard code and a scanned QR code not tested in the overlay yet (they work in gen.emu.sharp itself). Linux build not compiled.
+- gen.emu.sharp tab: Teardown with an anonymous run and taking the result over, QR code display, cancel, the tool ends with the game. Login with password + Steam Guard code and a scanned QR code not tested in the overlay yet (they work in gen.emu.sharp itself). The Linux build compiles but was not run.
 - The relay server was only run on Windows.
 
 ---
 
 # Changelog
+
+## `release-2026_12_21-combined`
+
+Bug fixes from the review of [Detanup01/gbe_fork#658](https://github.com/Detanup01/gbe_fork/pull/658), no new features.
+
+- **Achievement notifications without an icon:** with `paginated_achievements_icons=0` a notification could be shown without its icon when the emulator was busy at that moment. It now waits for the icon, 500 ms at most. The default (`10`) was not affected.
+- **Less waiting for the game:** loading achievement icons in the background no longer blocks other Steam API calls of the game while an icon is uploaded to the GPU.
+- **Game invites from players who are not in the friends list** reach the game again when the overlay is disabled or the invite is accepted automatically. The earlier crash fix dropped them completely. When the overlay would have to show the invite, it is still ignored.
+
+Tested: Windows builds only, not tested in a game.
 
 ## `release-2026_12_13-combined`
 
