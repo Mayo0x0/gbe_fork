@@ -90,6 +90,20 @@ Diagnostics: the environment variable `GBE_RELAY_FORCE_RELAY=1` disables hole pu
 
 # Changelog
 
+## `release-2026_12_27-combined`
+
+Bug fixes from the reviews of [Detanup01/gbe_fork#659](https://github.com/Detanup01/gbe_fork/pull/659), [#664](https://github.com/Detanup01/gbe_fork/pull/664) and [#665](https://github.com/Detanup01/gbe_fork/pull/665), no new features.
+
+- **Last message of the host got lost:** messages received right before the other side closed a session (`ISteamNetworkingMessages`) could be dropped. Teardown then showed "disconnected" instead of "the host ended the session".
+- **Closed sessions** behave like in Valve's GameNetworkingSockets: the next message restarts an established session, one that was never accepted reports `k_EResultNoConnection`. Late packets of an older session no longer affect the current one.
+- **Left lobby:** its dropped callbacks are also removed from the results kept for handlers that are registered later.
+- **Invites go to the right lobby:** the overlay's invite button kept inviting to the lobby from the game's invite dialog after leaving it. Button and `auto_send_invite_hotkey` now pick the lobby the same way.
+- **Invite hotkey:** an invalid value like `F8+F9` disables the hotkey instead of leaving `F8` active. Only invitations that were really sent are counted.
+- **Invite lists:** a failed write can no longer leave an empty `auto_accept_invite.txt` / `auto_send_invite.txt` behind, which would mean "everyone".
+- **Stats:** negative session lengths in `AVGRATE` stats are kept.
+
+Tested: sessions, hotkey and lobby selection with two local processes, saving the invite lists including a locked file. The session and lobby fixes also with 3 Teardown instances on one PC (LAN, changing hosts), with the build of the PR branch. Not tested: the overlay's invite button in a game, the stats fix, separate PCs and the relay.
+
 ## `release-2026_12_21-combined`
 
 Bug fixes from the review of [Detanup01/gbe_fork#658](https://github.com/Detanup01/gbe_fork/pull/658), no new features.
