@@ -87,6 +87,9 @@ public ISteamFriends
     bool invite_hotkey_ctrl{}, invite_hotkey_shift{}, invite_hotkey_alt{};
     bool invite_hotkey_down{};
 
+    // the lobby the game passed to the last ActivateGameOverlayInviteDialog() call
+    CSteamID invite_lobby{};
+
     void check_invite_hotkey();
     void invite_players_now();
 
@@ -105,6 +108,9 @@ public:
     std::unique_ptr<gbe_mods::Share> mod_share{};
 
     void resend_friend_data();
+
+    // the lobby that invitations of the user (overlay button, hotkey) are for, might be invalid
+    CSteamID get_invite_lobby();
 
     // returns the local players name - guaranteed to not be NULL.
     // this is the same name as on the users community profile page
